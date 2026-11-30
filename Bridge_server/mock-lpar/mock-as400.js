@@ -757,14 +757,41 @@ const SPLFILES = [
     ] },
   { file: 'MTHENDRPT', number: '000101', job: 'MTHEND/QPGMR/048805',    user: 'QPGMR',    status: '*HLD', pages: 128, copies: 2, formtype: 'INVOICE', priority: 3, outq: 'QGPL/QPRINT',
     content: [ '(Spooled file held -- release with WRKSPLF option 6 on a real system.)' ] },
+  // Parked on QEZJOBLOG (DSPDTA(*OWNER) below) so there is a file in the
+  // mock whose content option 5 actually gates by ownership, not just one
+  // every viewer's *PUBLIC *USE on QPRINT already lets through.
+  { file: 'QPJOBLOG',  number: '000077', job: 'QSECOFR/QSECOFR/041801', user: 'QSECOFR',  status: '*SAV', pages: 2,   copies: 1, formtype: '*STD',   priority: 5, outq: 'QGPL/QEZJOBLOG',
+    content: [
+      'Job 041801/QSECOFR/QSECOFR started on 07/10/26 at 08:01:02 in subsystem QINTER.',
+      'CHGUSRPRF USRPRF(STUDENT) STATUS(*DISABLED)',
+    ] },
 ];
 
-// Output queues (WRKOUTQ).
+// Output queues (WRKOUTQ). DSPDTA controls whether WRKSPLF option 5 may
+// display a FILE'S CONTENT to someone who is not its owner -- it does not
+// hide the file from the list at all, every file on a queue a profile may
+// read still shows its real owner and job name there regardless of DSPDTA,
+// confirmed on PUB400 by the Silverlake project
+// (silverlake/docs/jobs-spool-messages.md: "a profile that may read the
+// queue sees every file on it, with the owner and the job name, whatever
+// DSPDTA says"). screenSplfList below has always shown every file
+// system-wide; DSPDTA only gates screenSplfDetail's content preview now.
 const OUTQS = [
-  { name: 'QPRINT',    lib: 'QGPL',    files: 2, status: 'RELEASED', maxpri: '*NOMAX' },
-  { name: 'PRT01',     lib: 'QUSRSYS', files: 1, status: 'RELEASED', maxpri: '*NOMAX' },
-  { name: 'QEZJOBLOG', lib: 'QGPL',    files: 0, status: 'HELD',     maxpri: '*NOMAX' },
+  { name: 'QPRINT',    lib: 'QGPL',    files: 2, status: 'RELEASED', maxpri: '*NOMAX', dspdta: '*YES'   },
+  { name: 'PRT01',     lib: 'QUSRSYS', files: 1, status: 'RELEASED', maxpri: '*NOMAX', dspdta: '*NO'    },
+  { name: 'QEZJOBLOG', lib: 'QGPL',    files: 1, status: 'HELD',     maxpri: '*NOMAX', dspdta: '*OWNER' },
 ];
+// Who may open a file's own content preview, DSPDTA(*YES) aside: the
+// file's owner, *SPLCTL, or *ALLOBJ (the general bypass this mock already
+// uses elsewhere). *OWNER's real text also names the queue's own owner,
+// not modeled here since OUTQS carries no owner field.
+function canDisplaySplf(s, viewerUser) {
+  const oq = OUTQS.find(o => `${o.lib}/${o.name}` === s.outq);
+  if (!oq || oq.dspdta === '*YES') return true;
+  if (viewerUser === s.user) return true;
+  const vp = USRPRFS.find(u => u.name === viewerUser);
+  return !!(vp && (vp.specialAuth.includes('*SPLCTL') || vp.specialAuth.includes('*ALLOBJ')));
+}
 
 // Batch jobs (WRKBCHJOB) -- system-wide submitted jobs, distinct from a
 // user's own jobs (WRKUSRJOB, built dynamically below).
@@ -3152,6 +3179,12 @@ function handleConnection(socket) {
           const mbr = mbrs[pick.index];
           const pgmKey = `${cmdTarget.split('/')[0]}/${mbr ? mbr.name : ''}`;
           applyCommand(runCommand(`CALL PGM(${pgmKey})`, user));
+        } else if (pick && screen === 'SPLF_LIST' && !canDisplaySplf(SPLFILES[pick.index], user)) {
+          // DSPDTA(*OWNER)/(*NO): the file still showed in the list above
+          // (owner and job name included), but option 5 itself is refused
+          // for anyone but the owner or *SPLCTL/*ALLOBJ -- the real wording,
+          // per Silverlake's own capture.
+          menuMessage = 'CPF3492 - Not authorized to spooled file.';
         } else if (pick) {
           const [scr, tgt] = meta.detail(pick.index, cmdTarget);
           goTo(scr, tgt);
