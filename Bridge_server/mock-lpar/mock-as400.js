@@ -564,7 +564,32 @@ const OBJECTS = [
     priv: [ { user: '*PUBLIC', auth: '*USE' }, { user: 'GRPACCT', auth: '*CHANGE' } ] },
   { name: 'QCMD',    lib: 'QSYS',    type: '*CMD',    owner: 'QSYS',     publicAuth: '*USE',     authList: '*NONE',
     priv: [ { user: '*PUBLIC', auth: '*USE' } ] },
+  // *CHANGE has no *OBJEXIST, so the default public authority on a message
+  // queue lets anyone write to it (SNDMSG, CLRMSGQ) but not delete it
+  // (DLTMSGQ) — confirmed on PUB400 by the Silverlake project
+  // (silverlake/docs/jobs-spool-messages.md). QSYSOPR is seeded the same way
+  // here on purpose, so CLRMSGQ and DLTMSGQ teach that split directly.
+  { name: 'QSYSOPR', lib: 'QSYS',    type: '*MSGQ',   owner: 'QSYS',     publicAuth: '*CHANGE',  authList: '*NONE',
+    priv: [ { user: '*PUBLIC', auth: '*CHANGE' } ] },
 ];
+
+// ── Object authority resolution, shared by DSPOBJAUT and anything else
+// that needs to know what one profile may do to one object (CLRMSGQ and
+// DLTMSGQ below use it to tell *CHANGE apart from the *ALL-level authority
+// a real *OBJEXIST check would require).
+const AUTH_RANK = { '*ALL': 3, '*CHANGE': 2, '*USE': 1, '*EXCLUDE': 0 };
+function effectiveAuth(o, viewerUser) {
+  const vp = USRPRFS.find(u => u.name === viewerUser);
+  if (vp && vp.specialAuth.includes('*ALLOBJ')) return '*ALL';
+  if (viewerUser === o.owner) return '*ALL';
+  const own = o.priv.find(a => a.user === viewerUser);
+  if (own) return own.auth;
+  const pub = o.priv.find(a => a.user === '*PUBLIC');
+  return pub ? pub.auth : o.publicAuth;
+}
+function hasAuth(o, viewerUser, need) {
+  return (AUTH_RANK[effectiveAuth(o, viewerUser)] || 0) >= AUTH_RANK[need];
+}
 
 // ── Wave 2 surfaces ────────────────────────────────────────────────
 // Network attributes (DSPNETA). Weak inbound-request settings are remote
@@ -1273,6 +1298,27 @@ function runCommand(raw, userName) {
       return { type: 'call', pgm };
     }
     case 'SNDMSG': return { type: 'screen', screen: 'SNDMSG_COMPOSE' };
+    // CLRMSGQ needs *CHANGE to the queue (IBM's page); DLTMSGQ needs
+    // *OBJEXIST, which *CHANGE does not carry. The default public *CHANGE
+    // on QSYSOPR above means an ordinary profile can clear it but not
+    // delete it — the teaching point this pair exists for.
+    case 'CLRMSGQ': {
+      const mqName = (params.MSGQ || '').split('/').pop();
+      if (!mqName) return { type: 'error', message: 'CPD0043 - Keyword MSGQ required for CLRMSGQ.' };
+      const mq = OBJECTS.find(o => o.type === '*MSGQ' && o.name === mqName);
+      if (!mq) return { type: 'error', message: `CPF2404 - Message queue ${mqName} not found.` };
+      if (!hasAuth(mq, userName, '*CHANGE')) return { type: 'error', message: `CPF2408 - Not authorized to message queue ${mqName}.` };
+      return { type: 'clrmsgq', message: `Message queue ${mqName} cleared.` };   // completion wording is ours, not captured
+    }
+    case 'DLTMSGQ': {
+      const mqName = (params.MSGQ || '').split('/').pop();
+      if (!mqName) return { type: 'error', message: 'CPD0043 - Keyword MSGQ required for DLTMSGQ.' };
+      const idx = OBJECTS.findIndex(o => o.type === '*MSGQ' && o.name === mqName);
+      if (idx === -1) return { type: 'error', message: `CPF2404 - Message queue ${mqName} not found.` };
+      if (!hasAuth(OBJECTS[idx], userName, '*ALL')) return { type: 'error', message: `CPF2408 - Not authorized to message queue ${mqName}.` };
+      OBJECTS.splice(idx, 1);
+      return { type: 'error', message: `Message queue ${mqName} deleted.` };   // completion wording is ours, not captured
+    }
     case 'CHKBCN': {
       const bcn = params.BCN;
       if (!bcn) return { type: 'error', message: 'CPD0043 - Keyword BCN required for CHKBCN.' };
@@ -2652,6 +2698,7 @@ function handleConnection(socket) {
       case 'screen':   if (res.screen === 'SQL') sqlResult = null; goTo(res.screen); break;
       case 'detail':   goTo(res.screen, res.target); break;
       case 'messages': returnTo = screen; screen = 'MESSAGES'; break;
+      case 'clrmsgq':  messages = []; unreadCount = 0; menuMessage = res.message; break;
       case 'signoff':  screen = 'signon'; user = null; messages = []; unreadCount = 0; navStack = []; break;
       case 'error':    menuMessage = res.message; break;
       case 'none':     break;
