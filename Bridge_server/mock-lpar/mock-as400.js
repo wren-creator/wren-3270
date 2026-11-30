@@ -781,11 +781,14 @@ const LIBRARIES = [
 ];
 
 // Current library list (DSPLIBL) -- fixed order: system, product, current, user.
+// System sub-order (QSYS, QSYS2, QUSRSYS, QHLPSYS) confirmed against a real
+// IBM i via PUB400's DSPLIBL (see silverlake/docs/access-model.md); this mock
+// previously had QHLPSYS ahead of QUSRSYS.
 const LIBL = [
   { name: 'QSYS',    type: 'SYS', text: 'System Library' },
   { name: 'QSYS2',   type: 'SYS', text: "System Library for CPI's" },
-  { name: 'QHLPSYS', type: 'SYS', text: '' },
   { name: 'QUSRSYS', type: 'SYS', text: 'System Library for Users' },
+  { name: 'QHLPSYS', type: 'SYS', text: '' },
   { name: 'APPLIB',  type: 'PRD', text: 'Application program library' },
   { name: 'MYLIB',   type: 'CUR', text: 'Personal development library' },
   { name: 'QGPL',    type: 'USR', text: 'General Purpose Library' },
