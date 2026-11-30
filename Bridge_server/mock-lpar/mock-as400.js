@@ -1652,9 +1652,27 @@ function screenObjList(ctx) {
 // User / Group / Authority table like anyone else, and the scanner reads it
 // from there. Weak *PUBLIC rows are not drawn red, the real host does not do
 // that, the Object Authority Scanner is what rates them.
-function screenObjDetail(idx) {
+// DSPOBJAUT on a real system only lists every row to the owner or someone
+// holding *OBJMGT (*ALLOBJ bypasses the check outright); anyone else sees
+// only their own private entry, or a bare *PUBLIC row when they hold
+// nothing of their own — confirmed on PUB400 (silverlake/docs/access-model.md).
+// This mock has no separate *OBJMGT grant, so holding *ALL (which carries
+// *OBJMGT on a real system) stands in for it.
+function objAuthRowsFor(o, viewerUser) {
+  const vp = USRPRFS.find(u => u.name === viewerUser);
+  const isAllObj = !!(vp && vp.specialAuth.includes('*ALLOBJ'));
+  const ownEntry = o.priv.find(a => a.user === viewerUser);
+  const canManage = isAllObj || viewerUser === o.owner || (ownEntry && ownEntry.auth === '*ALL');
+  if (canManage) return o.priv;
+  if (ownEntry) return [ownEntry];
+  const pub = o.priv.find(a => a.user === '*PUBLIC');
+  return [{ user: '*PUBLIC', auth: pub ? pub.auth : o.publicAuth }];
+}
+
+function screenObjDetail(idx, viewerUser) {
   const o = OBJECTS[idx];
   if (!o) return screenStub('OBJECT NOT FOUND', { user: '' });
+  const rows = objAuthRowsFor(o, viewerUser);
   const G = ATTR_GREEN, W = ATTR_WHITE;
   const fields = [
     { row: 0, col: 27, text: 'Display Object Authority', input: false, attr: W },
@@ -1677,7 +1695,7 @@ function screenObjDetail(idx) {
     { row: 9, col: 12, text: 'Group', input: false, attr: W },
     { row: 9, col: 24, text: 'Authority', input: false, attr: W },
   ];
-  o.priv.forEach((a, i) => {
+  rows.forEach((a, i) => {
     fields.push({ row: 10 + i, col: 0,  text: a.user, input: false, attr: G });
     if (a.group) fields.push({ row: 10 + i, col: 12, text: a.group, input: false, attr: G });
     fields.push({ row: 10 + i, col: 24, text: a.auth, input: false, attr: G });
@@ -2781,7 +2799,7 @@ function handleConnection(socket) {
     } else if (screen === 'OBJ_LIST') {
       ds = screenObjList({ message: menuMessage });
     } else if (screen === 'OBJ_DETAIL') {
-      ds = screenObjDetail(cmdTarget);
+      ds = screenObjDetail(cmdTarget, user);
     } else if (screen === 'NETA') {
       ds = screenNetaDetail();
     } else if (screen === 'REGINF') {
