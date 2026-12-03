@@ -1122,6 +1122,11 @@ function screenLogonError(operId) {
     { row:6,  col:23, fa: FA_PROTECTED },
     { row:8,  col:1,  fa: FA_PROTECTED, color: COL_RED, highlight: HL_REVERSE },
     { row:8,  col:2,  text: `ZTPF901E INVALID OPER ID OR PASSWORD: ${operId.toUpperCase()}` },
+    // Close the reverse-video field right after the message text — otherwise
+    // it stays the "current field" all the way to the next SF/SFE order
+    // (row 21), and its red-reverse attribute bleeds across every blank row
+    // in between instead of just the one error line.
+    { row:9,  col:1,  fa: FA_PROTECTED },
     { row:21, col:1,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:21, col:2,  text: 'ENTER VALID CREDENTIALS AND PRESS ENTER' },
   ]);
