@@ -201,6 +201,48 @@ async function _probeRecoverFromLockout(profile) {
   return false;
 }
 
+// Locate the User/Password input fields on the current screen from the live
+// field map instead of trusting a profile's fixed row/col. The AS400 profile
+// below (userRow:7/passRow:8) matches the mock's Sign On panel, but a real
+// IBM i box can lay the same panel out differently — a release without the
+// blank banner line, a narrower label column, QDSPSGNINF trimming the
+// System/Subsystem/Display lines — which shifts User/Password by a row or
+// two and breaks every attempt silently (wrong field gets the userid). The
+// password field is unambiguous: it is the only unprotected, nondisplay
+// field on a logon panel. The user field is the unprotected, displayable
+// field immediately before it (AS400's Sign On also has unprotected
+// Program/procedure, Menu and Current library fields *after* Password, so
+// "topmost unprotected field" alone is not safe — it has to be the one
+// right before Password). Falls back to the profile's static coordinates if
+// the current screen doesn't look like a two-field logon panel yet (e.g.
+// still negotiating, or an error screen with no input fields).
+//
+// Field objects here only carry startAddr (the FA byte's buffer position),
+// same as _probeFillFirstInput above — the data position, and so the row/col
+// actually typed into, is startAddr + 1.
+function _probeLocateLoginFields(profile) {
+  const scr = state.liveScreen;
+  const cols = scr?.cols || 80;
+  const fields = (scr?.fields || []).filter(f => f.startAddr != null);
+  const unprotected = fields.filter(f => !f.protected);
+  const passField = unprotected.find(f => f.nondisplay);
+  if (passField) {
+    const userField = unprotected
+      .filter(f => !f.nondisplay && f.startAddr < passField.startAddr)
+      .sort((a, b) => a.startAddr - b.startAddr)
+      .pop();
+    if (userField) {
+      const uda = userField.startAddr + 1;
+      const pda = passField.startAddr + 1;
+      return {
+        userRow: Math.floor(uda / cols), userCol: uda % cols,
+        passRow: Math.floor(pda / cols), passCol: pda % cols,
+      };
+    }
+  }
+  return { userRow: profile.userRow, userCol: profile.userCol, passRow: profile.passRow, passCol: profile.passCol };
+}
+
 function _probeSetStatus(msg) {
   const el = document.getElementById(_ui.status);
   if (el) el.textContent = msg;
@@ -307,8 +349,9 @@ async function _probeSweep({ sysName, profile, pairs, delay, enumAll }) {
     _probeSetStatus(`[${i + 1}/${pairs.length}] Trying ${userid} / ${'•'.repeat(password.length)}`);
 
     try {
-      _probeSend({ type: 'type', row: profile.userRow, col: profile.userCol, text: userid   });
-      _probeSend({ type: 'type', row: profile.passRow, col: profile.passCol, text: password });
+      const loc = _probeLocateLoginFields(profile);
+      _probeSend({ type: 'type', row: loc.userRow, col: loc.userCol, text: userid   });
+      _probeSend({ type: 'type', row: loc.passRow, col: loc.passCol, text: password });
       await new Promise(r => setTimeout(r, 150));
       const t0 = Date.now();
       _probeSend({ type: 'key', aid: 'ENTER', fields: [] });
