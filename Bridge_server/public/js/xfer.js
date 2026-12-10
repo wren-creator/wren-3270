@@ -31,7 +31,10 @@ function xferBuildCommand(direction) {
     const ds = (document.getElementById('xferDataset')?.value || '').trim().toUpperCase();
     if (!ds) return null;
     const quoted = /^'.*'$/.test(ds) ? ds : ds.includes('.') ? `'${ds}'` : ds;
-    let cmd = `IND$FILE ${direction === 'upload' ? 'PUT' : 'GET'} ${quoted} ${mode}`;
+    // IND$FILE's real host keyword for a text-mode transfer is ASCII, not TEXT —
+    // "TEXT" is only this UI's label for that mode (see xferModeField()).
+    const hostMode = mode === 'TEXT' ? 'ASCII' : mode;
+    let cmd = `IND$FILE ${direction === 'upload' ? 'PUT' : 'GET'} ${quoted} ${hostMode}`;
     if (direction === 'download' && mode === 'TEXT') cmd += ' CRLF';
     if (recfm) cmd += ` RECFM(${recfm})`;
     if (lrecl) cmd += ` LRECL(${lrecl})`;
@@ -81,7 +84,7 @@ export function xferRenderPanel() {
     </div>
     <button class="btn btn-blue xfer-btn" id="xferRecvBtn" onclick="xferReceive()" ${!connected ? 'disabled' : ''}>&#x2190; &#x2B07; Recv</button>
   </div>
-  ${sysType === 'TSO' && !_xferExpertMode ? `<label class="xfer-tso-edit-toggle" title="Use TSO EDIT instead of IND\$FILE."><input type="checkbox" id="xferTsoEditChk" onchange="_xferUseTsoEdit=this.checked;xferUpdateCmdPreview()" ${_xferUseTsoEdit ? 'checked' : ''}>Use TSO EDIT <span style="color:var(--text-muted)">(no IND\$FILE)</span></label>` : ''}
+  ${sysType === 'TSO' && !_xferExpertMode ? `<label class="xfer-tso-edit-toggle" title="Use TSO EDIT instead of IND\$FILE."><input type="checkbox" id="xferTsoEditChk" onchange="xferSetTsoEdit(this.checked)" ${_xferUseTsoEdit ? 'checked' : ''}>Use TSO EDIT <span style="color:var(--text-muted)">(no IND\$FILE)</span></label>` : ''}
   ${!_xferExpertMode ? `<div class="xfer-cmd-preview" id="xferCmdPreview"><span class="xfer-cmd-label">Command preview</span><code id="xferCmdText">&#8212;</code></div>` : ''}
   <div class="xfer-status" id="xferStatus" style="display:none"></div>
   <div class="xfer-log-header"><span>Transfer log</span><button class="xfer-clear-btn" onclick="xferClearLog()">Clear</button></div>
@@ -119,10 +122,10 @@ function xferRecfmField() {
 }
 
 function xferExpertBlock(direction, sysType) {
-  const tsoEx = direction === 'upload' ? `IND$FILE PUT 'HLQ.DATASET' TEXT RECFM(F) LRECL(80)` : `IND$FILE GET 'HLQ.DATASET' TEXT CRLF`;
+  const tsoEx = direction === 'upload' ? `IND$FILE PUT 'HLQ.DATASET' ASCII RECFM(F) LRECL(80)` : `IND$FILE GET 'HLQ.DATASET' ASCII CRLF`;
   const zvmEx = direction === 'upload' ? `IND$FILE PUT FILENAME TEXT A` : `IND$FILE GET FILENAME TEXT A`;
   const example = sysType === 'ZVM' ? zvmEx : tsoEx;
-  return `<div class="xfer-expert-block"><label class="xfer-label">IND\$FILE command</label><input class="xfer-input" type="text" id="xferExpertCmd" placeholder="${example}"><div class="xfer-expert-help">${sysType === 'ZVM' ? '<b>z/VM CMS syntax:</b><br>IND$FILE PUT <b>fn</b> <b>ft</b> <b>fm</b> [BINARY]<br>IND$FILE GET <b>fn</b> <b>ft</b> <b>fm</b> [BINARY]' : '<b>TSO syntax:</b><br>IND$FILE PUT \'<b>HLQ.DSN</b>\' [TEXT|BINARY] [RECFM(x)] [LRECL(nn)]<br>IND$FILE GET \'<b>HLQ.DSN</b>\' [TEXT|BINARY] [CRLF]'}</div></div>`;
+  return `<div class="xfer-expert-block"><label class="xfer-label">IND\$FILE command</label><input class="xfer-input" type="text" id="xferExpertCmd" placeholder="${example}"><div class="xfer-expert-help">${sysType === 'ZVM' ? '<b>z/VM CMS syntax:</b><br>IND$FILE PUT <b>fn</b> <b>ft</b> <b>fm</b> [BINARY]<br>IND$FILE GET <b>fn</b> <b>ft</b> <b>fm</b> [BINARY]' : '<b>TSO syntax:</b><br>IND$FILE PUT \'<b>HLQ.DSN</b>\' [ASCII|BINARY] [RECFM(x)] [LRECL(nn)]<br>IND$FILE GET \'<b>HLQ.DSN</b>\' [ASCII|BINARY] [CRLF]'}</div></div>`;
 }
 
 export function xferSetDir(dir, noRender) {
@@ -206,7 +209,7 @@ export async function xferSend() {
     return;
   }
   try {
-    session.ws.send(JSON.stringify({ type: 'xfer.queue-upload', filename: state.xferFileName, mode, data: xferToBase64(state.xferFileData) }));
+    session.ws.send(JSON.stringify({ type: 'xfer.queue-upload', filename: state.xferFileName, mode, lrecl: xferExpertLrecl(cmd), recfm: xferExpertRecfm(cmd), data: xferToBase64(state.xferFileData) }));
     await new Promise(r => setTimeout(r, 200));
     session.ws.send(JSON.stringify({ type: 'type', row: state.cursorRow, col: state.cursorCol, text: cmd }));
     await new Promise(r => setTimeout(r, 200));
@@ -253,6 +256,14 @@ function xferDefaultSaveName() {
 }
 
 function xferGuessMode(cmd) { return cmd.toUpperCase().includes('BINARY') ? 'BINARY' : 'TEXT'; }
+
+// In Expert Mode #xferLrecl/#xferRecfm aren't in the DOM (replaced by the
+// free-text command field), so reading those element values falls back to
+// the 80/blank default even when the typed command names a different
+// LRECL/RECFM — silently truncating/misaligning records that don't match.
+// Pull them out of the typed command instead when guided fields don't exist.
+function xferExpertLrecl(cmd) { return parseInt(cmd?.match(/LRECL\s*\(\s*(\d+)\s*\)/i)?.[1] || document.getElementById('xferLrecl')?.value || '80', 10) || 80; }
+function xferExpertRecfm(cmd) { return cmd?.match(/RECFM\s*\(\s*([^)]+)\s*\)/i)?.[1]?.trim() || document.getElementById('xferRecfm')?.value || ''; }
 
 export function handleXferMsg(msg) {
   const sb = document.getElementById('xferSendBtn'); const rb = document.getElementById('xferRecvBtn');
@@ -332,8 +343,14 @@ function xferCheckSession() {
 function xferToBase64(buf) { const bytes = new Uint8Array(buf); let b = ''; for (let i = 0; i < bytes.byteLength; i++) b += String.fromCharCode(bytes[i]); return btoa(b); }
 function xferFromBase64(b64) { const b = atob(b64); const bytes = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) bytes[i] = b.charCodeAt(i); return bytes; }
 
+// Inline onchange= HTML runs in global scope, not this module's closure, so
+// it cannot assign the module-scoped _xferUseTsoEdit directly (it would just
+// create an unrelated window._xferUseTsoEdit and the checkbox would silently
+// do nothing — xferSend() always fell through to the raw IND$FILE path).
+function xferSetTsoEdit(checked) { _xferUseTsoEdit = !!checked; xferUpdateCmdPreview(); }
+
 Object.assign(window, {
   xferRenderPanel, xferSetDir, xferToggleExpert, xferLoadFileList,
   xferHandleFilePick, xferHandleDrop, xferSend, xferReceive, xferClearLog,
-  handleXferMsg, xferUpdateCmdPreview, xferAutoSaveAs,
+  handleXferMsg, xferUpdateCmdPreview, xferAutoSaveAs, xferSetTsoEdit,
 });

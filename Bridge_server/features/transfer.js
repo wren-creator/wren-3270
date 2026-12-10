@@ -83,11 +83,45 @@ function parseFilelistScreen(lines) {
 function createHandlers({ logger, send, Ebcdic }) {
 
   function handleXferQueueUpload(msg, ws, wsId, session) {
-    const { data, filename, mode } = msg;
+    const { data, filename, mode, lrecl, recfm } = msg;
     try {
       let buf = Buffer.from(data, 'base64');
+      // Fixed-format (RECFM=F/FB) datasets have no delimiters between
+      // records — the host slices the incoming byte stream into consecutive
+      // LRECL-sized chunks positionally. EBCDIC-encoding raw text with its
+      // embedded newlines still in it, then shipping it in arbitrary
+      // wire-chunk sizes unrelated to LRECL, left every record boundary
+      // drifting out of alignment with the source file's actual lines (the
+      // merged-job-card bug). Only reformat for F/FB (or when RECFM wasn't
+      // specified, the common case for plain text/JCL uploads) — V/VB/U
+      // datasets use real variable-length records this simple fixed-width
+      // scheme can't represent, so leave those as plain line-converted text
+      // rather than force a transform that would corrupt them differently.
+      const fmt = (recfm || '').toUpperCase().trim();
+      // FBA/FBS/FBM/FA/FM etc. are all still fixed-length, just with extra
+      // ANSI-carriage-control or machine-control flags tacked on — any
+      // format starting with F needs the same positional-record padding.
+      const isFixed = fmt === '' || fmt.startsWith('F');
       if ((mode || 'TEXT') === 'TEXT') {
-        buf = Buffer.from(Ebcdic.fromAscii(buf.toString('utf8')));
+        // Normalize CRLF/CR either way — a Windows-authored source file
+        // shouldn't leave stray 0x0D bytes sitting inside EBCDIC records
+        // whether or not this upload goes through the fixed-width path.
+        const text = buf.toString('utf8').replace(/\r\n?/g, '\n');
+        if (isFixed) {
+          // Client-supplied; clamp to z/OS's real LRECL range so a bogus or
+          // hostile value (e.g. lrecl: 100000000) can't force a huge
+          // padEnd() allocation per line and exhaust the bridge's heap.
+          const width = Math.min(Math.max(1, parseInt(lrecl, 10) || 80), 32760);
+          if (text === '') {
+            buf = Buffer.alloc(0);
+          } else {
+            const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+            const fixed = lines.map(l => l.slice(0, width).padEnd(width, ' ')).join('');
+            buf = Buffer.from(Ebcdic.fromAscii(fixed));
+          }
+        } else {
+          buf = Buffer.from(Ebcdic.fromAscii(text));
+        }
       }
       session.indFileQueueUpload(buf);
       send(ws, { type: 'xfer.queued', message: `${filename || 'file'} queued (${buf.length} bytes) — type the IND$FILE command now` });
