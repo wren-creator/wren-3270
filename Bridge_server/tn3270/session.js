@@ -437,14 +437,34 @@ class Tn3270Session extends EventEmitter {
      addr++;
    }
 
+   // Walk forward one buffer cell at a time, hopping any field-attribute
+   // byte reached mid-string without consuming a source character for it.
+   // The previous version advanced by the input index directly (addr + i),
+   // which only accounted for an FA byte at the very start — a second field
+   // boundary reached partway through a longer string silently dropped
+   // that one character (typeAt skipped writing it, but the next
+   // iteration's un-shifted address then overwrote the position the skip
+   // had moved on to). Confirmed live 2026-12-15 against a real z/OS READY
+   // screen whose command line is actually two adjacent unprotected
+   // fields: typing a command across the seam always lost the 7th
+   // character.
+   //
+   // Crossing into a PROTECTED field, though, means the text ran past the
+   // combined capacity of whatever unprotected fields it started in — stop
+   // there rather than spill into (and corrupt) host-displayed text. A real
+   // 3270 keyboard would simply refuse further input once a field fills up.
    const eb = Ebcdic.fromAscii(text, this.codepage);
-   for (let i = 0; i < eb.length && addr + i < this.buffer.length; i++) {
-     if (this.buffer[addr + i] && this.buffer[addr + i].fa === undefined) {
-       this.buffer[addr + i].char = eb[i];
-       this.buffer[addr + i].modified = true;
-     }
+   let a = addr, i = 0, writable = true;
+   for (; i < eb.length && a < this.buffer.length; a++) {
+     const cell = this.buffer[a];
+     if (!cell) continue;
+     if (cell.fa !== undefined) { writable = !(cell.fa & FA_PROTECTED); continue; }
+     if (!writable) break;
+     cell.char = eb[i];
+     cell.modified = true;
+     i++;
    }
-   this.cursorAddr = Math.min(addr + eb.length, this.rows * this.cols - 1);
+   this.cursorAddr = Math.min(a, this.rows * this.cols - 1);
    if (emit) this._emitScreen();
   }
 
@@ -472,8 +492,10 @@ class Tn3270Session extends EventEmitter {
    }
    const cols = this.cols || 80;
    for (let c = col; c <= cols - 1; c++) this.eraseAt(row, c, false);
-   for (let i = 0; i < text.length; i++) this.typeAt(row, col + i, text[i], false);
-   this.moveCursor(row, col + text.length);
+   // One call for the whole string, not one per character — typeAt() itself
+   // now walks field boundaries correctly and leaves cursorAddr pointing
+   // just past the last cell it wrote.
+   this.typeAt(row, col, text, false);
    this._emitScreen();
   }
 
@@ -1747,7 +1769,19 @@ class Tn3270Session extends EventEmitter {
     logger.info(`[ws:${this.wsId}] IND$FILE: CLOSE acknowledged (direction=${dir}, contents=${this.indFile.contents})`);
     if (dir === 'download' && !wasMsg) {
     let data;
-    if (this.indFile.isText) {
+    // Confirmed live (2026-12-14) against a real DB2-on-z/OS system: a TSO
+    // IND$FILE GET in ASCII mode has the HOST do its own EBCDIC→ASCII
+    // translation and insert real CRLF bytes as record separators — the
+    // wire capture showed clean, already-correct ASCII text with zero 0x15
+    // bytes anywhere. isText alone (from the OPEN's CONTENTS record) can't
+    // tell "already-translated TSO ASCII" apart from "raw EBCDIC CMS data,
+    // 0x15-delimited, needs translation here" — both say FT:DATA, not
+    // BINARY. _indFileAsciiMode (set in features/transfer.js from the
+    // actual GET command text) is the real signal: when the client asked
+    // for ASCII mode, trust the host already did the work and pass the
+    // bytes straight through. Only fall back to the CMS-style 0x15-split
+    // + client-side EBCDIC translation when ASCII wasn't requested.
+    if (this.indFile.isText && !this._indFileAsciiMode) {
       // CMS sends the entire file as one blob with 0x15 (EBCDIC NL) as record separator
       const raw = Buffer.concat(this.indFile.downloadChunks);
       const lines = [];
