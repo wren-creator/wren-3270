@@ -274,6 +274,7 @@ export function createWsHandler({ config, logger, sessions, Ebcdic }) {
           logger.info(`[ws:${wsId}] IND$FILE upload complete: ${info.bytes} bytes`);
         }
         session._indFileSaveAs = null;
+        session._indFileAsciiMode = false;
       });
       session.on('indfile-error',    info => { send(ws, { type: 'xfer.error', message: info.message }); });
       session.on('indfile-progress', info => { send(ws, { type: 'xfer.progress', direction: info.direction, bytes: info.bytes }); });

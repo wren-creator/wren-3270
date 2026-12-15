@@ -36,8 +36,31 @@ function xferBuildCommand(direction) {
     const hostMode = mode === 'TEXT' ? 'ASCII' : mode;
     let cmd = `IND$FILE ${direction === 'upload' ? 'PUT' : 'GET'} ${quoted} ${hostMode}`;
     if (direction === 'download' && mode === 'TEXT') cmd += ' CRLF';
-    if (recfm) cmd += ` RECFM(${recfm})`;
-    if (lrecl) cmd += ` LRECL(${lrecl})`;
+    // Confirmed live (2026-12-14): leaving RECFM/LRECL blank doesn't mean
+    // "use this dataset's real attributes" — it means the command omits
+    // those keywords entirely, so on a PUT to a dataset that doesn't exist
+    // yet, the host auto-allocates it with whatever default it picks, which
+    // doesn't have to match the fixed 80-byte records this client actually
+    // sends. That mismatch reads back as garbled text. The TSO EDIT upload
+    // path already defaults LRECL to 80 when blank (see xferSend); apply
+    // the same default here, plus RECFM(F), for a text-mode upload so a
+    // fresh target dataset gets allocated to match what's actually being
+    // sent instead of guessing. Still fully overridable from the RECFM/
+    // LRECL fields for a target with different real attributes.
+    // Confirmed live: IND$FILE's RECFM keyword rejected "FB" outright
+    // ("invalid format, FB") — unlike plain JCL DCB RECFM, it only takes
+    // the base letter (F/V/U), not the two-character blocked form.
+    // Blocking is the host's own concern (BLKSIZE), not something IND$FILE
+    // needs told here. The RECFM dropdown no longer offers FB/VB, but
+    // strip a trailing B defensively anyway in case this ever reads a
+    // stale saved value.
+    let recfmOut = recfm.replace(/B$/i, ''), lreclOut = lrecl;
+    if (direction === 'upload' && mode !== 'BINARY') {
+      if (!recfmOut) recfmOut = 'F';
+      if (!lreclOut) lreclOut = '80';
+    }
+    if (recfmOut) cmd += ` RECFM(${recfmOut})`;
+    if (lreclOut) cmd += ` LRECL(${lreclOut})`;
     return cmd;
   }
 }
@@ -118,7 +141,7 @@ function xferModeField() {
 }
 
 function xferRecfmField() {
-  return `<div class="xfer-row-2"><div class="xfer-col"><label class="xfer-label">RECFM <span class="xfer-tip" title="Record format. Leave blank for host default.">?</span></label><select class="xfer-select" id="xferRecfm" onchange="xferUpdateCmdPreview()"><option value="">— host default —</option><option value="F">F — Fixed</option><option value="V">V — Variable</option><option value="U">U — Undefined</option><option value="FB">FB — Fixed Blocked</option><option value="VB">VB — Variable Blocked</option></select></div><div class="xfer-col"><label class="xfer-label">LRECL <span class="xfer-tip" title="Record length. 80 for JCL/source.">?</span></label><input class="xfer-input" type="number" id="xferLrecl" placeholder="80 (blank = default)" min="1" max="32760" oninput="xferUpdateCmdPreview()"></div></div>`;
+  return `<div class="xfer-row-2"><div class="xfer-col"><label class="xfer-label">RECFM <span class="xfer-tip" title="Record format. Leave blank for host default.">?</span></label><select class="xfer-select" id="xferRecfm" onchange="xferUpdateCmdPreview()"><option value="">— host default —</option><option value="F">F — Fixed</option><option value="V">V — Variable</option><option value="U">U — Undefined</option></select></div><div class="xfer-col"><label class="xfer-label">LRECL <span class="xfer-tip" title="Record length. 80 for JCL/source.">?</span></label><input class="xfer-input" type="number" id="xferLrecl" placeholder="80 (blank = default)" min="1" max="32760" oninput="xferUpdateCmdPreview()"></div></div>`;
 }
 
 function xferExpertBlock(direction, sysType) {
@@ -209,9 +232,12 @@ export async function xferSend() {
     return;
   }
   try {
-    session.ws.send(JSON.stringify({ type: 'xfer.queue-upload', filename: state.xferFileName, mode, lrecl: xferExpertLrecl(cmd), recfm: xferExpertRecfm(cmd), data: xferToBase64(state.xferFileData) }));
+    // asciiMode mirrors the GET-side fix: IND$FILE's ASCII keyword means the
+    // host does its own EBCDIC<->ASCII translation, so the server shouldn't
+    // pre-encode to EBCDIC here when the actual PUT command says ASCII.
+    session.ws.send(JSON.stringify({ type: 'xfer.queue-upload', filename: state.xferFileName, mode, lrecl: xferExpertLrecl(cmd), recfm: xferExpertRecfm(cmd), asciiMode: /\bASCII\b/i.test(cmd), data: xferToBase64(state.xferFileData) }));
     await new Promise(r => setTimeout(r, 200));
-    session.ws.send(JSON.stringify({ type: 'type', row: state.cursorRow, col: state.cursorCol, text: cmd }));
+    _xferFillCmd(session, cmd);
     await new Promise(r => setTimeout(r, 200));
     session.ws.send(JSON.stringify({ type: 'key', aid: 'ENTER', fields: [] }));
     xferSetStatus(`✓ Upload queued → ${state.xferFileName}`, 'ok');
@@ -240,7 +266,7 @@ export async function xferReceive() {
   xferSetStatus('Receiving from host…', 'working'); xferLog(`DOWNLOAD ← ${cmd}`, 'var(--t-blue)');
   try {
     if (xferGetSystemType() === 'ZVM') { session.ws.send(JSON.stringify({ type: 'key', aid: 'PF3', fields: [] })); await new Promise(r => setTimeout(r, 1000)); }
-    session.ws.send(JSON.stringify({ type: 'type', row: state.cursorRow, col: state.cursorCol, text: cmd }));
+    _xferFillCmd(session, cmd);
     await new Promise(r => setTimeout(r, 200));
     session.ws.send(JSON.stringify({ type: 'key', aid: 'ENTER', fields: [] }));
     session.ws.send(JSON.stringify({ type: 'xfer.download', dataset: cmd, mode, saveAs }));
@@ -256,6 +282,52 @@ function xferDefaultSaveName() {
 }
 
 function xferGuessMode(cmd) { return cmd.toUpperCase().includes('BINARY') ? 'BINARY' : 'TEXT'; }
+
+// Types a command into the current screen's actual input field instead of
+// blindly poking at whatever (row, col) the cursor happens to sit at — a
+// real TSO READY prompt's input field doesn't always start exactly at the
+// cursor position (same gap db2.js's _fillInput already handles). Two
+// failure modes this fixes, both confirmed live against a real DB2-on-z/OS
+// system on this same IND$FILE PUT command: (1) a raw 'type' send (session
+// .typeAt) never erases first, so any leftover characters sitting past the
+// new text's length in that field — left over from a previous command —
+// stayed in place and got submitted as part of this one; (2) typing at the
+// bare cursor position instead of the field's real start can land mid-field
+// or past its real boundary, truncating or misrouting the command text, in
+// this case dropping the RECFM/LRECL tail IND$FILE needs to match the
+// client's own fixed-width encoding — the exact kind of record-boundary
+// mismatch fffa0d2 already fixed server-side, just reintroduced here on the
+// way the command itself gets typed. Use 'fillField' (erase-to-end-of-line,
+// then type), same as every other tool's working _fillInput pattern.
+function _xferFillCmd(session, text) {
+  const scr = state.liveScreen;
+  if (!scr || !scr.fields || !scr.fields.length) {
+    session.ws.send(JSON.stringify({ type: 'fillField', row: state.cursorRow || 0, col: state.cursorCol || 0, text }));
+    return;
+  }
+  const cols = scr.cols || 80;
+  // Confirmed live (2026-12-14): picking the *first* unprotected field broke
+  // on ISPF's own Command Shell (option 6), which draws an action bar
+  // (Menu/List/Mode/Functions/Utilities/Help) using tiny single-character
+  // unprotected selector fields for keyboard navigation, ahead of the real
+  // "===>" command line further down the screen. The command landed in one
+  // of those instead, got truncated to whatever that short field could hold,
+  // and the leftover fragment matched a menu mnemonic closely enough to pop
+  // that pulldown open instead of running anything. Pick the *longest*
+  // unprotected, displayable field instead — an action-bar selector is a
+  // character or two; a real command-entry line is tens of columns. A
+  // field's content string already spans its full capacity (every cell up
+  // to the next field attribute byte, _extractFields fills it with spaces
+  // too), so content.length is a reliable stand-in for field capacity.
+  const inputs = scr.fields.filter(f => !(f.fa & 0x20) && !f.nondisplay);
+  const f = inputs.sort((a, b) => (b.content?.length || 0) - (a.content?.length || 0))[0];
+  if (f) {
+    const dataAddr = (f.startAddr + 1) % (scr.rows.length * cols);
+    session.ws.send(JSON.stringify({ type: 'fillField', row: Math.floor(dataAddr / cols), col: dataAddr % cols, text }));
+    return;
+  }
+  session.ws.send(JSON.stringify({ type: 'fillField', row: state.cursorRow || 0, col: state.cursorCol || 0, text }));
+}
 
 // In Expert Mode #xferLrecl/#xferRecfm aren't in the DOM (replaced by the
 // free-text command field), so reading those element values falls back to
@@ -285,7 +357,7 @@ export function handleXferMsg(msg) {
     const session = state.sessions.get(state.activeSession); if (!session) return;
     const listEl = document.getElementById('xferFileListPanel'); if (listEl) listEl.innerHTML = '<div class="xfer-filelist-empty">&#x23F3; Loading files from host&hellip;</div>';
     xferSetStatus('Loading file list…', 'working');
-    session.ws.send(JSON.stringify({ type: 'type', row: state.cursorRow, col: state.cursorCol, text: 'FILELIST' }));
+    _xferFillCmd(session, 'FILELIST');
     setTimeout(() => { session.ws.send(JSON.stringify({ type: 'key', aid: 'ENTER', fields: [] })); setTimeout(() => session.ws.send(JSON.stringify({ type: 'xfer.listdatasets', sessionType: 'ZVM' })), 1500); }, 200);
   }
   if (msg.type === 'xfer.queued') { xferLog(`✓ ${msg.message}`, 'var(--accent-green)'); }

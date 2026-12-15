@@ -83,7 +83,7 @@ function parseFilelistScreen(lines) {
 function createHandlers({ logger, send, Ebcdic }) {
 
   function handleXferQueueUpload(msg, ws, wsId, session) {
-    const { data, filename, mode, lrecl, recfm } = msg;
+    const { data, filename, mode, lrecl, recfm, asciiMode } = msg;
     try {
       let buf = Buffer.from(data, 'base64');
       // Fixed-format (RECFM=F/FB) datasets have no delimiters between
@@ -117,10 +117,21 @@ function createHandlers({ logger, send, Ebcdic }) {
           } else {
             const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
             const fixed = lines.map(l => l.slice(0, width).padEnd(width, ' ')).join('');
-            buf = Buffer.from(Ebcdic.fromAscii(fixed));
+            // Confirmed live (2026-12-14) via the mirror-image GET bug
+            // (session.js's _indFileClose fix): IND$FILE's ASCII mode means
+            // the HOST does the EBCDIC<->ASCII translation at the wire
+            // boundary in both directions, not the client. Pre-encoding to
+            // EBCDIC here when ASCII mode was requested means the host's
+            // own translation pass runs a second time on already-EBCDIC
+            // bytes, producing the same deterministic repeating-garbage
+            // class confirmed for downloads, applied in reverse. Only
+            // EBCDIC-encode for a non-ASCII transfer (z/VM CMS PUT, which
+            // never uses the ASCII keyword and still expects real EBCDIC
+            // bytes on the wire).
+            buf = asciiMode ? Buffer.from(fixed, 'ascii') : Buffer.from(Ebcdic.fromAscii(fixed));
           }
         } else {
-          buf = Buffer.from(Ebcdic.fromAscii(text));
+          buf = asciiMode ? Buffer.from(text, 'ascii') : Buffer.from(Ebcdic.fromAscii(text));
         }
       }
       session.indFileQueueUpload(buf);
@@ -135,7 +146,12 @@ function createHandlers({ logger, send, Ebcdic }) {
   function handleXferDownload(msg, ws, wsId, session) {
     const saveAs = msg.saveAs || msg.dataset?.split('.').pop().toLowerCase() + '.txt' || 'transfer.txt';
     session._indFileSaveAs = saveAs;
-    logger.info(`[ws:${wsId}] xfer.download: saveAs=${saveAs} — waiting for IND$FILE WSF exchange`);
+    // msg.dataset is actually the full typed GET command text (e.g. "IND$FILE
+    // GET 'X.Y' ASCII CRLF") — confirmed live (2026-12-14): when it says
+    // ASCII, the host does its own EBCDIC translation and CRLF insertion
+    // before sending, so session._indFileClose must not translate again.
+    session._indFileAsciiMode = /\bASCII\b/i.test(msg.dataset || '');
+    logger.info(`[ws:${wsId}] xfer.download: saveAs=${saveAs} asciiMode=${session._indFileAsciiMode} — waiting for IND$FILE WSF exchange`);
   }
 
   function ensureCmsReady(session, ws, wsId) {
@@ -219,14 +235,49 @@ function createHandlers({ logger, send, Ebcdic }) {
       });
     };
 
-    const waitLine = () => new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(''), 600);
-      session.once('screen', (sd) => { clearTimeout(timer); resolve(screenToLines(sd).join('\n')); });
-    });
+    // Detaching the stale listener on timeout (the previous fix here) stops
+    // a *late* response from leaking into a *later* waitLine() call, but it
+    // doesn't stop a different kind of cross-talk: native line-mode EDIT has
+    // no per-line acknowledgment at all, so any unrelated unsolicited screen
+    // write from the host (an operator broadcast, a WTO, anything not
+    // actually caused by the line just typed) that happens to land inside a
+    // *fresh* waitLine() window gets wrongly treated as "that line was
+    // accepted, move on" by the very next call's listener. On a ~20 minute
+    // transfer (826 lines x 1.5s for this file alone) a real production LPAR
+    // has plenty of time to emit at least one such message, which is the
+    // likely cause of ALLOCSPF.jcl still dying near its tail (line ~749 of
+    // 826) even after the listener-leak fix. There is nothing to correlate
+    // a screen event to a specific typed line in this protocol, so don't
+    // try — just wait out a fixed pacing delay with no listener at all. That
+    // makes every line's timing independent of host-initiated noise, at the
+    // cost of never finishing early on a line that happened to echo fast.
+    const waitLine = () => new Promise((resolve) => setTimeout(resolve, 1500));
 
     const typeLine = (text) => {
       if (text) session.sendInputLine(text);
       else      session.sendAid('ENTER', []);
+    };
+
+    // The blank ENTER that exits INPUT mode lands back on EDIT's "***"
+    // command prompt — confirmed live (2026-12-14) that on a real z/OS
+    // system this throws "ISPF SCREEN INPUT ERROR" when sent the INPUT-mode
+    // screen's raw unformatted packet (sendInputLine/typeLine), right after
+    // a full, correctly-written 826-line upload: the data itself was fine,
+    // only this exit step broke. The likely cause is the reverse of the
+    // "stuck at the edit prompt" bug this file already fixed once — that
+    // fix assumed "***" has no field envelope like INPUT mode does, but on
+    // this host "***" apparently *is* a real formatted field, so the raw
+    // packet doesn't match what the screen expects. Rather than guess which
+    // is true on a given host, check what's actually there: use the
+    // field-aware write (same as typeCmd) when the current screen reports
+    // real unprotected fields, and only fall back to the raw line-send path
+    // when it genuinely has none.
+    const typeAfterInput = (text) => {
+      const fields = (session.lastScreen && session.lastScreen.fields) || [];
+      const inputs = fields.filter(f => !f.protected && f.startAddr !== undefined);
+      const f = inputs[inputs.length - 1];
+      if (f) session.sendAid('ENTER', text ? [{ addr: f.startAddr + 1, data: text }] : []);
+      else   typeLine(text);
     };
 
     try {
@@ -239,6 +290,16 @@ function createHandlers({ logger, send, Ebcdic }) {
 
       send(ws, { type: 'xfer.progress', direction: 'upload', step: `Sending ${fileLines.length} lines...` });
       for (let i = 0; i < fileLines.length; i++) {
+        // A client-side disconnect partway through a long file (this loop
+        // alone runs ~20 minutes for an 826-line file at 1.5s/line) used to
+        // go unnoticed — the server kept typing lines into a session nobody
+        // was watching anymore, tying up the host EDIT session and this
+        // socket's resources for the full remaining duration.
+        if (ws.readyState !== ws.OPEN) {
+          logger.warn(`[ws:${wsId}] xfer.tso-upload: client disconnected at line ${i + 1}/${fileLines.length}, aborting`);
+          try { typeLine('END'); } catch {}
+          return;
+        }
         const line = fileLines[i].substring(0, lrecl) || ' ';
         if (i % 5 === 0) send(ws, { type: 'xfer.progress', direction: 'upload', step: `Line ${i + 1} of ${fileLines.length}`, bytes: i });
         typeLine(line);
@@ -249,13 +310,16 @@ function createHandlers({ logger, send, Ebcdic }) {
       session.sendAid('ENTER', []);
       await waitScr(t => t.includes('EDIT') || t.includes('READY') || t.includes('SAVE'), 15000);
 
-      typeCmd('END');
+      // Everything from here on is after INPUT mode, at EDIT's "***"
+      // command prompt — use typeAfterInput(), which checks the live
+      // screen for a real field envelope instead of assuming either way.
+      typeAfterInput('END');
       const afterEnd = await waitScr(t => t.includes('SAVE') || t.includes('READY'), 10000);
 
       if (afterEnd.includes('SAVE') && !afterEnd.includes('READY')) {
-        typeCmd('SAVE');
+        typeAfterInput('SAVE');
         await waitScr(t => t.includes('EDIT') || t.includes('READY'), 10000);
-        typeCmd('END');
+        typeAfterInput('END');
         await waitScr(t => t.includes('READY'), 10000);
       }
 
@@ -266,7 +330,7 @@ function createHandlers({ logger, send, Ebcdic }) {
       logger.error(`[ws:${wsId}] xfer.tso-upload error: ${err.message}`);
       send(ws, { type: 'xfer.error', message: `TSO EDIT upload failed: ${err.message}` });
       try { session.sendAid('ENTER', []); } catch {}
-      try { typeCmd('END'); } catch {}
+      try { typeAfterInput('END'); } catch {}
     }
   }
 
@@ -312,6 +376,15 @@ function createHandlers({ logger, send, Ebcdic }) {
       session.sendAid('ENTER', (f && text) ? [{ addr: f.startAddr + 1, data: text }] : []);
     };
 
+    // Once inside the open EDIT session, the screen is native TSO EDIT's
+    // unformatted line-mode protocol (no field envelope) — typeCmd()'s
+    // field lookup finds nothing there and silently drops the command text.
+    // Use the raw line-send path for anything issued after EDIT is open.
+    const typeLine = (text) => {
+      if (text) session.sendInputLine(text);
+      else      session.sendAid('ENTER', []);
+    };
+
     const scrapeLines = () => {
       const lines = (_lastSnap || '').split('\n');
       const out = [];
@@ -338,7 +411,7 @@ function createHandlers({ logger, send, Ebcdic }) {
       }
 
       send(ws, { type: 'xfer.progress', direction: 'download', step: 'Reading data...' });
-      typeCmd('LIST');
+      typeLine('LIST');
       await waitScr(t => /\d{5}/.test(t) || t.includes('END OF DATA'), 10000);
 
       const allLines = new Map();
@@ -370,11 +443,11 @@ function createHandlers({ logger, send, Ebcdic }) {
       for (let exitTry = 0; exitTry < 4; exitTry++) {
         const snap = _lastSnap || '';
         if (snap.includes('READY') && !snap.includes('EDIT') && !snap.includes('INPUT')) break;
-        typeCmd('END');
+        typeLine('END');
         await waitScr(t => t !== snap, 8000).catch(() => {});
       }
       if ((_lastSnap || '').includes('NOTHING SAVED') || (_lastSnap || '').includes('ENTER SAVE OR END')) {
-        typeCmd('END');
+        typeLine('END');
         await waitScr(t => t.includes('READY'), 8000).catch(() => {});
       }
 
@@ -390,7 +463,7 @@ function createHandlers({ logger, send, Ebcdic }) {
       logger.error(`[ws:${wsId}] xfer.tso-download error: ${err.message}`);
       send(ws, { type: 'xfer.error', message: `TSO EDIT download failed: ${err.message}` });
       try { session.sendAid('ENTER', []); } catch {}
-      try { typeCmd('END'); } catch {}
+      try { typeLine('END'); } catch {}
     }
   }
 
