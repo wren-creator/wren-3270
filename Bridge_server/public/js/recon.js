@@ -32,12 +32,16 @@ function _fillInput(text) {
   const scr  = state.liveScreen;
   const cols = scr?.cols || 80;
   if (scr?.fields?.length) {
-    for (const f of scr.fields) {
-      if (!(f.fa & 0x20)) {
-        const da  = (f.startAddr + 1) % (scr.rows.length * cols);
-        _send({ type: 'fillField', row: Math.floor(da / cols), col: da % cols, text });
-        return;
-      }
+    // Pick the longest unprotected, displayable field, not the first — the
+    // first can be a tiny ISPF action-bar selector field ahead of the real
+    // command line, which truncates longer commands. See xfer.js's
+    // _xferFillCmd for the live-confirmed root cause.
+    const inputs = scr.fields.filter(f => !(f.fa & 0x20) && !f.nondisplay);
+    const f = inputs.sort((a, b) => (b.content?.length || 0) - (a.content?.length || 0))[0];
+    if (f) {
+      const da = (f.startAddr + 1) % (scr.rows.length * cols);
+      _send({ type: 'fillField', row: Math.floor(da / cols), col: da % cols, text });
+      return;
     }
   }
   _send({ type: 'fillField', row: state.cursorRow || 0, col: state.cursorCol || 0, text });
