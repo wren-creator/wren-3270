@@ -79,6 +79,22 @@ fs.writeFileSync(
   'powershell -Command "Start-Process -FilePath \'Wren3270.exe\' -WorkingDirectory \'%~dp0\' -Verb RunAs"\r\n'
 );
 
+// ── debug-logging launcher .bat ───────────────────────────────────────
+// logger.cjs only buffers/emits entries at or above process.env.LOG_LEVEL
+// (default 'info'), so a plain double-click launch never has anything for
+// the Proxy Viewer's DEBUG filter to show — those lines are dropped before
+// they're ever captured, not just hidden by the filter. Confirmed live
+// 2026-12-15 (iplxec-toolkit). This gives a one-click way to launch with
+// LOG_LEVEL=debug set without needing a manual cmd-prompt relaunch (which
+// also drops the current mainframe session).
+fs.writeFileSync(
+  path.join(outDir, 'Wren3270 (Debug Logging).bat'),
+  '@echo off\r\n' +
+  'set LOG_LEVEL=debug\r\n' +
+  'cd /d "%~dp0"\r\n' +
+  'Wren3270.exe\r\n'
+);
+
 // ── README-WINDOWS.txt ───────────────────────────────────────────────
 const readmeSrc = path.join(__dirname, 'README-WINDOWS.md');
 if (fs.existsSync(readmeSrc)) {
