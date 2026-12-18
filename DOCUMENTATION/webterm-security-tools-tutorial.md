@@ -1294,7 +1294,7 @@ Run Dataset Recon on prefixes PAYROLL, FINANCE, HR. Import the flagged results i
 
 ## Part 22 — DB2 Security Tools
 
-Wave 10 adds three DB2-focused tools to the Security panel under a dedicated **DB2 TOOLS** section. All three operate from a TSO READY prompt and require no SPUFI dataset configuration — they issue standard TSO and RACF commands through the live terminal session.
+Wave 10 added three DB2-focused tools to the Security panel under a dedicated **DB2 TOOLS** section; two more (Tools 4 and 5) were added later off a security-research review. All five operate from a TSO READY prompt and require no SPUFI dataset configuration — they issue standard TSO/RACF commands or run SQL through DSNTEP2, all through the live terminal session.
 
 ### Architecture note
 
@@ -1320,6 +1320,10 @@ The DB2 tools reuse the same `type` / `fillField` / `key` WebSocket message pipe
 **Version fingerprinting:** When a connection succeeds, the scanner reads the `DSNE003I` banner line and extracts the DB2 release string (e.g. `12.1.5`). This maps directly to IBM's published PTF history and known CVE exposure windows.
 
 **Exit behavior:** On ACCESSIBLE results, the scanner issues `END` and waits for TSO READY before continuing to the next subsystem — clean session state is maintained throughout the scan.
+
+**Also issues `-DISPLAY DDF`** after a successful connect, via the DSN command processor's `-` prefix (forwarded to the subsystem the way the operator console would), flagging `SECPORT=0` (no AT-TLS port configured, so every DRDA connection on the plain port is unencrypted) in the results table's DDF column. **Not independently verified against a live system** — confirm the `-` prefix is accepted at a given shop's `DSN>` prompt and the real `DSNL083I`/`SECPORT=` output format on first live run.
+
+**Open issue, found live 2026-12-18, not yet resolved:** on one real system, every subsystem ID in the wordlist came back `COMMAND DSN NOT FOUND`, including a confirmed-valid subsystem — yet Tool 4, issuing the textually identical `DSN SYSTEM(ssid)` command through the same typing path, succeeded against the same subsystem. A real `fillField()` bug was found and fixed the same session (see Tool 5's notes below), but that bug's symptom (leftover text from an earlier command glued onto a new one) doesn't cleanly explain this one, the token `DSN` itself came back unrecognized, not something concatenated with leftover text. Re-test and compare the two tools' raw AID-outbound traffic (Proxy Viewer DEBUG log) side by side before assuming this is resolved.
 
 **Practical use:**
 1. Navigate to TSO READY
@@ -1351,6 +1355,8 @@ The DB2 tools reuse the same `type` / `fillField` / `key` WebSocket message pipe
 **Paging:** The tool handles `***MORE***` screens automatically, pressing ENTER to advance through multi-page SEARCH output until `READY` reappears.
 
 **Output parsing:** Lines that match RACF resource name patterns (no spaces, no system-message prefixes) are collected. Lines starting with `IKJ`, `ICH`, `IRR`, `READY`, or `***` are filtered as system output.
+
+**Fixed live 2026-12-18, a real bug, not just unverified:** a real `SEARCH CLASS(DSNR)` returning 16 genuine profiles was reported as "0 profiles found." Three stacked causes — the profile-name pattern didn't allow RACF's own generic-profile wildcards (`%`/`*`, which show up inside real profile names like `D%%%.BATCH`), didn't allow the trailing literal `(G)` RACF appends to a generically-matched profile, and the exclude list rejected any line merely *starting* with `DSN` (meant to filter message IDs like `DSNL004I`) — which also discarded real DB2 profile names, since most DB2-related RACF profiles at a real shop are named after the subsystem (`DSN8.*`, `DSNG.*`). All three fixed in `db2.js`; the message-ID exclusion is now anchored to the actual `DSN` + letter + digits + letter shape (`DSNL004I`), which a dotted profile name never matches.
 
 **Practical use:**
 1. Navigate to TSO READY
@@ -1389,16 +1395,93 @@ The DB2 tools reuse the same `type` / `fillField` / `key` WebSocket message pipe
 
 ---
 
+### Tool 4 — Catalog Privilege & Hygiene Audit
+
+**Location:** Security panel → DB2 TOOLS → CATALOG PRIVILEGE & HYGIENE AUDIT
+
+**What it does:** RACF covers who can connect to DB2 and reach specific objects, but the admin authorities themselves — SYSADM, SECADM, DBADM, and the rest — live in DB2's own catalog tables, not in RACF. There's no RACF command for that. This tool runs `RUN PROGRAM(DSNTEP2) PLAN(DSNTEP71) LIB('...')` after `DSN SYSTEM(ssid)` — DSNTEP2 is IBM's own sample dynamic-SQL program, and in the foreground it reads ad hoc SQL straight from the terminal and echoes results back, no ISPF/SPUFI panel or batch job needed. The tool runs six queries in one pass:
+
+| Query | Catalog table | Covers |
+|---|---|---|
+| System authority | `SYSIBM.SYSUSERAUTH` | SYSADM, SYSCTRL, SYSOPR, system DBADM, DATAACCESS, ACCESSCTRL, SQLADM, SECADM — all in one query since they're columns on the same row |
+| PACKADM | `SYSIBM.SYSRESAUTH` | Package-collection administration authority |
+| Database authority | `SYSIBM.SYSDBAUTH` | Per-database DBADM, DBCTRL, DBMAINT |
+| Audit policy | `SYSIBM.SYSAUDITPOLICIES` | Whether any audit policy is even defined |
+| Sample databases | `SYSIBM.SYSDATABASE` | Leftover IBM sample databases (`DSN8%`) |
+| FTP SQL plan | `SYSIBM.SYSPLANAUTH` | `EXECUTE` on plan `EZAFTPMQ` — if PUBLIC holds it, any FTP logon can run SQL SELECTs via `SITE FILETYPE=SQL`, no JES, no SPUFI session, nothing in the spool |
+
+**Inputs:** the DB2 subsystem ID, the run-library HLQ or full dataset name, and an approved-ID textarea — one privileged/SECADM ID or role per line. Anyone holding a privileged authority who ISN'T on that list gets flagged; PUBLIC holding anything gets flagged regardless of the list. The run-library field takes either shape: a bare HLQ like `DSN910` (gets `.RUNLIB.LOAD` appended, IBM's typical convention) or a complete dataset name used as-is, detected by whether the input contains a `.` — confirmed live (2026-12-18) that not every shop's run-library follows the HLQ.RUNLIB.LOAD pattern; one real environment's was `SYSDB2.DSN8.SSPGM`, three qualifiers of its own.
+
+**Risk classification:**
+
+| Finding | Risk | Why |
+|---|---|---|
+| PUBLIC holds any system or database admin authority | Critical | The textbook worst case — no individual accountability at all |
+| A specific ID holds a privileged/SECADM authority not on the approved list | High | Confirm with the ID's owner before treating as expected |
+| No `SYSAUDITPOLICIES` rows at all | High | No audit policy is defined for this subsystem |
+| IBM sample database present (`DSN8%`) | High | Default/demo objects should be removed per DISA V-206549 |
+| A grantee other than PUBLIC/approved holds `EXECUTE` on `EZAFTPMQ` | High | FTP-based SQL execution path open to that ID |
+| PUBLIC holds `EXECUTE` on `EZAFTPMQ` | Critical | FTP-based SQL execution open to anyone who can log in via FTP |
+| Approved holder, an audit policy is defined, or no `EZAFTPMQ` grant found | OK | Shown for completeness, not a problem |
+
+**Verified live 2026-12-18, with a real parsing bug found and fixed.** The original whitespace-splitting parser assumed the wrong report shape: DSNTEP2 actually prints a pipe-delimited, ruler-bordered table (`+---+---+`, `| COL | COL |` rows, confirmed against three separate live listings in a source reviewed this session, not just one run), and echoes the submitted SQL back first under `***INPUT STATEMENT:` before the real result. The old parser's header detection grabbed whichever line contained all the expected column names first — for any query whose SELECT list words also appear in its own WHERE clause (the `packadm` query is one), that's the echoed SQL line, not the real header, producing findings built from fragments of the SQL text itself rather than real catalog data (a literal `'C'` or `';'` as a GRANTEE value). The parser (`_parseDsntep2Rows` in `db2.js`) now anchors on the ruler lines instead. **Any Tool 4 finding from before this fix should be treated as invalid, not just unverified**, and a fresh live run against the corrected parser hasn't yet been fully confirmed end-to-end as of this writing.
+
+**Practical use:**
+1. Navigate to TSO READY, unlock the Security panel, scroll to DB2 TOOLS → CATALOG PRIVILEGE & HYGIENE AUDIT
+2. List every ID/role that should legitimately hold a privileged or SECADM authority, one per line — leave it empty for a noisy-but-safe first pass that flags everything privileged
+3. Enter the subsystem ID and run-library HLQ, click **▶ RUN AUDIT**
+4. Any Critical row is a priority finding; High rows need confirmation against the approved list or policy expectations
+
+---
+
+### Tool 5 — RACF-DB2 Reconciliation Scan
+
+**Location:** Security panel → DB2 TOOLS → RACF-DB2 RECONCILIATION SCAN
+
+**What it does:** Two independent checks that cross the RACF/DB2 boundary, because a shop can enforce catalog security through either side (or inconsistently through both), and because RACF and DB2 authority are revoked completely independently of each other:
+
+**Part A — CIS section-2.2 PUBLIC catalog access (35 recs in one pass):**
+- *DB2-internal:* one consolidated query against `SYSIBM.SYSTABAUTH` covering every table group across CIS 2.2.1–2.2.35 — the exact table list pulled directly from the CIS Db2 13 for z/OS Benchmark data used to build the playbook, not reconstructed from memory.
+- *RACF-external:* `SEARCH CLASS(MDSNTB)`, filtered to profiles matching the same table set, then `RLIST MDSNTB <profile> ALL` per profile to check `UACC` and look for an `ID(*)` permit — the exact verification path each individual CIS rec describes for "external security users."
+
+**Part B — Orphaned DB2 authority (DISA V-263602):**
+- Pulls every distinct grantee from `SYSIBM.SYSUSERAUTH` and `SYSIBM.SYSPLANAUTH`.
+- Runs `LISTUSER <id>` against each one. Any ID RACF reports as REVOKED but which still holds live DB2 catalog authority is an orphaned grant — DISA's control language is "the DBMS must disable accounts when the accounts have expired," and a revoked RACF ID with live DB2 grants means that disabling didn't fully take at the DB2 layer.
+- IDs RACF reports as deleted (`ICH30001I UNABLE TO LOCATE USER ENTRY`, the real message — an earlier version of this check matched `ICH70001I`, which RACF never actually sends, so a DB2 grant surviving a `DELUSER` silently produced zero findings; fixed 2026-12-16) are flagged CRITICAL, same as a revoked one, not skipped.
+- Also flags any grantee holding `CLASS AUTHORIZATIONS=USER` (parsed from the same `LISTUSER` output) — the attribute that lets someone recreate a deleted ID's exact name and inherit its leftover DB2 grant.
+
+**Inputs:** just the DB2 subsystem ID and run-library HLQ or full dataset name (see Tool 4's note on that field's two accepted shapes) — no approved-ID list, because every finding here is either an enforcement gap (Part A) or a genuinely orphaned grant (Part B), not something a list of expected holders would excuse.
+
+**Risk classification:**
+
+| Finding | Risk | Why |
+|---|---|---|
+| PUBLIC has `SYSTABAUTH` access to a CIS 2.2.x catalog table | Critical | DB2-internal path is open |
+| MDSNTB profile has `UACC` above NONE | Critical | RACF-external path is open |
+| MDSNTB profile permits `ID(*)` | High | Universal access via an explicit permit rather than UACC |
+| A revoked or deleted RACF ID still holds DB2 catalog authority | Critical | Orphaned grant — the account was disabled, but DB2 wasn't told |
+| A grantee holds `CLASS AUTHORIZATIONS=USER` | High | That ID can define a new user and inherit an orphaned grant under a reused name |
+
+**Partially verified live 2026-12-18.** Part A2's `SEARCH CLASS(MDSNTB)` profile parsing shares Tool 2's fix above (RACF's own `%`/`*` wildcards and trailing `(G)` marker, plus not over-excluding real `DSN`-prefixed profile names), and both parts share Tool 4's DSNTEP2 pipe-table parsing fix — any finding from before either fix should be treated as invalid. Also found live via this tool specifically: a `fillField()` bug in `tn3270/session.js` where typing a shorter command into a field that previously held a much longer one (here, the `db2-grantees` SQL after an earlier CIS 2.2 query) left the old command's tail on later screen rows, since the field only got erased on its starting row — the host saw three different commands' text glued together and rejected it (`INVALID KEYWORD, DISTINT` — `DISTINCT` missing its final letter, with the prior query's leftover table list stuck on after it). Fixed by erasing the whole field extent, not just one row — this is a core typing-primitive fix, not DB2-specific. The `LISTUSER` REVOKED check itself (the `ICH30001I UNABLE TO LOCATE USER ENTRY` match, confirmed from a security-research source reviewed 2026-12-16, not yet from this live system directly) and `ICH30001I`'s surrounding `ATTRIBUTES...REVOKE` pattern still haven't been spot-checked against a real revoked ID. Do that before trusting a clean Part B result.
+
+**Practical use:**
+1. Navigate to TSO READY, unlock the Security panel, scroll to DB2 TOOLS → RACF-DB2 RECONCILIATION SCAN
+2. Enter the subsystem ID and run-library HLQ, click **▶ RUN SCAN**
+3. The status line tracks Part A's SQL query, then its MDSNTB search/RLIST loop, then Part B's LISTUSER loop
+4. Any Critical row is a priority finding — the catalog-access findings point at a specific table/profile to lock down, the orphaned-authority findings name a specific ID to clean up at the DB2 level
+
+---
+
 ### Combined CSV export
 
-All three tools write to a shared CSV via **↓ Export all DB2 results CSV** at the bottom of the DB2 TOOLS section. The CSV has five columns:
+All five tools write to a shared CSV via **↓ Export all DB2 results CSV** at the bottom of the DB2 TOOLS section. The CSV has five columns:
 
 | Column | Content |
 |---|---|
-| `tool` | `subsystem-scan`, `racf-auth-scan`, or `perm-probe` |
-| `key` | Subsystem ID, profile name, or DSNR resource |
-| `status` | Result classification |
-| `detail` | DB2 version, RACF class, or permit list (ID:ACCESS pairs) |
+| `tool` | `subsystem-scan`, `racf-auth-scan`, `perm-probe`, `catalog-audit`, or `racf-db2-reconciliation` |
+| `key` | Subsystem ID, profile name, DSNR resource, catalog-audit finding kind, or reconciliation finding kind |
+| `status` | Result classification or risk level (CRITICAL/HIGH/OK) |
+| `detail` | DB2 version, RACF class, permit list (ID:ACCESS pairs), or finding description |
 | `timestamp` | ISO 8601 |
 
 ---
@@ -1410,6 +1493,10 @@ All three tools write to a shared CSV via **↓ Export all DB2 results CSV** at 
 **RACF class activation gap:** Issue `SEARCH CLASS(MDSNPN)` manually in a TSO shell. If it returns `NO PROFILES FOUND`, explain that the class must also be active in the RACF class descriptor table (`SETROPTS CLASSACT(MDSNPN)`) — returning no profiles could mean the class is inactive, not just empty.
 
 **PUBLIC access demonstration:** If the Permission Probe finds `PUBLIC READ` on `subsys.DB2CALL`, show what that means: any TSO user — including a service account with minimal RACF authority — can attach a DB2 session. Combined with DB2 internal `PUBLIC` grants (common in development environments), this creates a path to read production data.
+
+**RACF vs. DB2-internal authority:** Point out that the Permission Probe and the RACF-DB2 Authority Scan both live entirely inside RACF, while the Catalog Privilege & Hygiene Audit lives entirely inside DB2's own catalog — a subsystem can look perfectly locked down from the RACF side and still have `SYSADM` sitting on `PUBLIC` in `SYSIBM.SYSUSERAUTH`, because the two layers are enforced independently.
+
+**Independent revocation demonstration:** Run the Reconciliation Scan's Part B against an ID you know was recently revoked in RACF for cause. If it shows up holding DB2 authority, use it to make the point concretely: revoking someone's ability to log on does not revoke what they were granted inside DB2 — those are two separate systems of record, and only one of them got touched.
 
 > **Note:** All DB2 tools display `FOR AUTHORIZED USE ONLY` in the Security panel. Running DB2 enumeration or RACF probes against a system without written authorization is illegal under the Computer Fraud and Abuse Act and equivalent laws.
 
