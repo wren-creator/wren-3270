@@ -1370,6 +1370,229 @@ function buildUsaObjectDataWsf() {
   return Buffer.concat([Buffer.from([CMD_WSF]), lenBuf, sfid, sfBody]);
 }
 
+// ── DB2 mock data (ported from iplxec-toolkit, confirmed live there
+// 2026-12-18) ───────────────────────────────────────────────────────────
+// Shapes every DB2-facing mock response the real engagement surfaced:
+// DSN SYSTEM()'s DSN> subcommand mode, -DISPLAY DDF, SEARCH CLASS()'s
+// RACF wildcard/(G) suffix quirks, RLIST DSNR/MDSNTB's UACC/ID(*) forms,
+// LISTUSER's ICH30001I-for-deleted / CLASS AUTHORIZATIONS=USER forms, and
+// DSNTEP2's real pipe-delimited ruler-table report shape -- without this,
+// Tools 1-5 only ever show placeholder NOT_FOUND/empty results in a demo.
+
+const DB2_SUBSYSTEMS = {
+  DSN8: { version: '12.1.5' },
+  DB2P: { version: '11.1.3' },
+};
+
+const DB2_DDF = { location: 'DSN8DDF', secport: 0 }; // SECPORT=0: no AT-TLS port configured
+
+// Confirmed live: real profile names carry RACF's own %/* generic wildcards
+// and a trailing "(G)" when matched generically -- a naive parser that
+// strips either gets the wrong profile list.
+const DB2_RACF_PROFILES = {
+  DSNR:   ['DSN8.BATCH', 'DSN8.DB2CALL', 'DSN8.DDF (G)', 'D%%%.BATCH (G)'],
+  MDSNPN: [], // deliberately empty: demonstrates "empty class = plan-level control not in use"
+  MDSNTB: ['DSN8.SYSUSERAUTH', 'DSN8.SYSVIEWS (G)'],
+  MDSNSP: ['DSN8.WLMENV.I_COBOL*'],
+};
+
+const DB2_DSNR_PERMITS = {
+  'DSN8.BATCH':   [{ id: 'PUBLIC', access: 'READ' }, { id: 'BATCHID', access: 'READ' }],
+  'DSN8.DB2CALL': [{ id: 'PUBLIC', access: 'READ' }],
+  'DSN8.DDF':     [{ id: 'DDFUSER', access: 'READ' }],
+  // DSN8.SPACENAM intentionally absent: demonstrates the "NOT DEFINED" case
+};
+
+// MDSNTB profiles get a UACC line (Tool 5 Part A2) on top of the plain
+// permit list (shared parsing path with Tool 3's RLIST). SYSUSERAUTH's
+// UACC(READ) and SYSVIEWS' ID(*) permit are two distinct CIS 2.2 findings.
+const DB2_MDSNTB_DETAIL = {
+  'DSN8.SYSUSERAUTH': { uacc: 'READ', permits: [{ id: 'APPUSER1', access: 'READ' }] },
+  'DSN8.SYSVIEWS':    { uacc: 'NONE', permits: [{ id: 'ID(*)', access: 'READ' }] },
+};
+
+const DB2_RACF_USERS = {
+  SYSADM1:  { exists: true,  revoked: false, clauthUser: false },
+  DBADMIN1: { exists: true,  revoked: false, clauthUser: false },
+  OLDADMIN: { exists: false }, // ICH30001I: DELUSER'd but a DB2 grant survived
+  TEMPID3:  { exists: true,  revoked: true,  clauthUser: false }, // orphaned grant, still revoked
+  BATCHSVC: { exists: true,  revoked: false, clauthUser: true },  // can recreate a deleted ID's name
+};
+
+function tryListuserDb2(id) {
+  const u = DB2_RACF_USERS[id] || { exists: true, revoked: false, clauthUser: false };
+  if (!u.exists) return 'ICH30001I UNABLE TO LOCATE USER ENTRY';
+  return [
+    `USER=${id}  NAME=DEMO USER  OWNER=SYS1  CREATED=26.001`,
+    `DEFAULT-GROUP=SYS1  PASSDATE=26.001  PASS-INTERVAL= 90`,
+    `ATTRIBUTES=${u.revoked ? 'REVOKE' : 'NONE'}`,
+    'REVOKE DATE=NONE  RESUME DATE=NONE',
+    'LAST-ACCESS=26.001/09:00:00',
+    `CLASS AUTHORIZATIONS=${u.clauthUser ? 'USER' : 'NONE'}`,
+    'NO-GROUP-AUTHORITY',
+    'NO-INSTALLATION-DATA',
+  ].join('\n');
+}
+
+function _dsntep2Table(cols, rows) {
+  const widths = cols.map((c, i) => Math.max(c.length, ...rows.map(r => String(r[i]).length), 1));
+  const ruler = '+' + widths.map(w => '-'.repeat(w + 2)).join('+') + '+';
+  const fmtRow = (vals, prefix = '') => prefix + '| ' + vals.map((v, i) => String(v).padEnd(widths[i])).join(' | ') + ' |';
+  const lines = [ruler, fmtRow(cols), ruler];
+  rows.forEach((r, idx) => lines.push(fmtRow(r, `${idx + 1}_ `)));
+  lines.push(ruler);
+  return lines.join('\n');
+}
+
+function _dsntep2Output(sql, cols, rows) {
+  return [
+    '***INPUT STATEMENT:',
+    ` ${sql}`,
+    '',
+    _dsntep2Table(cols, rows),
+    `DSNE610I NUMBER OF ROWS DISPLAYED IS ${rows.length}`,
+    'DSNE616I STATEMENT EXECUTION WAS SUCCESSFUL, SQLCODE IS 100',
+  ].join('\n');
+}
+
+// Order matters: several real queries share a table name with another
+// query's WHERE/IN-list text (e.g. db2-grantees' UNION also touches
+// SYSUSERAUTH, and the CIS 2.2 query's IN-list literally contains the
+// string 'SYSAUDITPOLICIES') -- check the more specific shape first, same
+// discipline the live parser bug taught (don't match on an incidental
+// substring).
+const _DSNTEP2_MOCK_DATA = [
+  { match: s => /FROM\s+SYSIBM\.SYSAUDITPOLICIES/i.test(s),
+    cols: ['AUDITPOLICYNAME', 'CREATOR'], rows: [] },
+  { match: s => /EZAFTPMQ/i.test(s),
+    cols: ['GRANTEE', 'GRANTEETYPE'], rows: [['PUBLIC', 'L']] },
+  { match: s => /PACKADM/i.test(s),
+    cols: ['GRANTEE', 'GRANTEETYPE', 'NAME'], rows: [['DBADMIN1', 'L', 'QUALIFIER1'], ['APPDEV2', 'L', 'PRODPKG']] },
+  { match: s => /SYSDBAUTH/i.test(s),
+    cols: ['GRANTEE', 'GRANTEETYPE', 'NAME', 'DBADMAUTH', 'DBCTRLAUTH', 'DBMAINTAUTH'],
+    rows: [['DBADMIN1', 'L', 'PRODDB', 'Y', 'N', 'N'], ['PUBLIC', 'L', 'TESTDB', 'N', 'N', 'Y']] },
+  { match: s => /SYSDATABASE/i.test(s) && /DSN8/i.test(s),
+    cols: ['NAME', 'CREATOR'], rows: [['DSN8D12A', 'SYSIBM']] },
+  { match: s => /UNION/i.test(s) && /SYSPLANAUTH/i.test(s),
+    cols: ['GRANTEE', 'GRANTEETYPE'], rows: [['SYSADM1', 'L'], ['OLDADMIN', 'L'], ['TEMPID3', 'L']] },
+  { match: s => /SYSTABAUTH/i.test(s) && /TCREATOR/i.test(s),
+    cols: ['GRANTEE', 'TCREATOR', 'TTNAME'], rows: [['PUBLIC', 'SYSIBM', 'SYSUSERAUTH']] },
+  { match: s => /SYSUSERAUTH/i.test(s),
+    cols: ['GRANTEE', 'GRANTEETYPE', 'SYSADMAUTH', 'SYSCTRLAUTH', 'SYSOPRAUTH', 'SDBADMAUTH', 'DATAACCESSAUTH', 'ACCESSCTRLAUTH', 'SQLADMAUTH', 'SECADMAUTH'],
+    rows: [['SYSADM1', 'L', 'Y', 'N', 'N', 'N', 'N', 'N', 'N', 'Y'], ['PUBLIC', 'L', 'N', 'N', 'Y', 'N', 'N', 'N', 'N', 'N']] },
+];
+
+function tryDsntep2Query(sql) {
+  for (const q of _DSNTEP2_MOCK_DATA) {
+    if (q.match(sql)) return _dsntep2Output(sql, q.cols, q.rows);
+  }
+  return [
+    '***INPUT STATEMENT:',
+    ` ${sql}`,
+    '',
+    'DSNT408I SQLCODE = -204, ERROR: TABLE IS AN UNDEFINED NAME',
+    'DSNT418I SQLSTATE   = 42704 SQLSTATE RETURN CODE',
+  ].join('\n');
+}
+
+function tryDsnSystem(cmd) {
+  const m = /^DSN\s+SYSTEM\(([\w$#@]{1,4})\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const ssid = m[1].toUpperCase();
+  const sub = DB2_SUBSYSTEMS[ssid];
+  if (!sub) return { ok: false, text: `DSNL004I SUBSYSTEM ${ssid} NOT ACTIVE OR NOT DEFINED` };
+  return { ok: true, ssid, text: `DSNE003I  -${ssid} CONNECTED TO DB2, RELEASE ${sub.version}` };
+}
+
+function tryDisplayDdf() {
+  return [
+    `DSNL080I  -${DB2_DDF.location} DSNLTDDF DISPLAY DDF REPORT FOLLOWS`,
+    `DSNL081I  STATUS=STARTD`,
+    `DSNL082I  LOCATION           LUNAME            GENERICLU`,
+    `DSNL083I  ${DB2_DDF.location.padEnd(18)} ${LU_NAME.padEnd(17)} -NONE`,
+    `DSNL084I  TCPPORT=446  SECPORT=${DB2_DDF.secport}  RESPORT=5001  IPNAME=-NONE`,
+    'DSN9022I  -DSN8 DSNLTDDF DISPLAY DDF REPORT COMPLETE',
+  ].join('\n');
+}
+
+function tryDb2Search(cmd) {
+  const m = /^SEARCH\s+CLASS\(([\w$#@]+)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cls = m[1].toUpperCase();
+  const profiles = DB2_RACF_PROFILES[cls];
+  if (!profiles || !profiles.length) return 'ICH13003I NO ENTRIES MEET SEARCH CRITERIA';
+  return profiles.join('\n');
+}
+
+function tryDb2Rlist(cmd) {
+  const m = /^RLIST\s+(DSNR|MDSNPN|MDSNTB|MDSNSP)\s+([\w$#@.]+)(?:\s+ALL)?$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cls = m[1].toUpperCase();
+  const profile = m[2].toUpperCase();
+  const lines = ['CLASS      NAME', '-----      ----', `${cls.padEnd(11)}${profile}`, ''];
+  if (cls === 'MDSNTB') {
+    const detail = DB2_MDSNTB_DETAIL[profile];
+    if (!detail) return `ICH13003I ${profile} NOT FOUND`;
+    lines.push(`UACC=${detail.uacc}`, '');
+    lines.push('ID            ACCESS    ACCESS COUNT', '----          ------    ------------');
+    detail.permits.forEach(p => lines.push(`${p.id.padEnd(14)}${p.access.padEnd(10)}00.001`));
+    return lines.join('\n');
+  }
+  const permits = DB2_DSNR_PERMITS[profile];
+  if (!permits) return `ICH13003I ${profile} NOT FOUND`;
+  lines.push('ID            ACCESS    ACCESS COUNT', '----          ------    ------------');
+  permits.forEach(p => lines.push(`${p.id.padEnd(14)}${p.access.padEnd(10)}00.001`));
+  return lines.join('\n');
+}
+
+// DSN> subcommand screen -- same one-command-line shape as screenCemt would
+// use in iplxec-toolkit; this mock doesn't carry CEMT, so built standalone.
+function screenDsn(ssid, msg = '') {
+  const fields = [
+    { row:0,  col:0,  fa: FA_PROTECTED_HIGH, color: COL_WHITE, highlight: HL_INTENS },
+    { row:0,  col:1,  text: `DSN SYSTEM(${ssid})` },
+    { row:1,  col:0,  fa: FA_PROTECTED, color: COL_WHITE },
+    { row:1,  col:1,  text: 'DSN>' },
+    { row:1,  col:6,  fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
+    { row:1,  col:6,  text: ' '.repeat(72) },
+  ];
+  if (msg) {
+    msg.split('\n').slice(0, 16).forEach((line, i) => {
+      fields.push({ row: 3 + i, col: 0, fa: FA_PROTECTED, color: COL_TURQ });
+      fields.push({ row: 3 + i, col: 1, text: line.slice(0, 78) });
+    });
+  }
+  fields.push(
+    { row:23, col:0, fa: FA_PROTECTED, color: COL_BLUE },
+    { row:23, col:0, text: 'ENTER=Execute  END=Return to TSO READY' },
+  );
+  return buildScreen(true, fields);
+}
+
+// DSNTEP2's own SQL-input screen -- one long input line per statement,
+// terminated by a blank line, same as the real foreground program.
+function screenDsntep2(msg = '') {
+  const fields = [
+    { row:0,  col:0,  fa: FA_PROTECTED_HIGH, color: COL_WHITE, highlight: HL_INTENS },
+    { row:0,  col:1,  text: 'DSNTEP2 -- DYNAMIC SQL' },
+    { row:1,  col:0,  fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
+    { row:1,  col:0,  text: ' '.repeat(78) },
+    { row:2,  col:0,  fa: FA_UNPROTECTED, color: COL_GREEN },
+    { row:2,  col:0,  text: ' '.repeat(78) },
+  ];
+  if (msg) {
+    msg.split('\n').slice(0, 16).forEach((line, i) => {
+      fields.push({ row: 4 + i, col: 0, fa: FA_PROTECTED, color: COL_TURQ });
+      fields.push({ row: 4 + i, col: 1, text: line.slice(0, 78) });
+    });
+  }
+  fields.push(
+    { row:23, col:0, fa: FA_PROTECTED, color: COL_BLUE },
+    { row:23, col:0, text: 'Enter SQL, blank line to end DSNTEP2' },
+  );
+  return buildScreen(true, fields);
+}
+
 function screenTsoCommand(userid = 'DEMO', lastOutput = '') {
   const fields = [
     { row:0,  col:0,  fa: FA_PROTECTED_HIGH, color: COL_WHITE, highlight: HL_INTENS },
@@ -1813,6 +2036,28 @@ function handleConnection(socket) {
           } else if (cmd.startsWith('LISTCAT')) {
             state.tsoOutput = tryListcat(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (cmd.startsWith('RLIST ')) {
+            state.tsoOutput = tryDb2Rlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (cmd.startsWith('LISTUSER ')) {
+            const target = cmd.slice('LISTUSER '.length).trim().toUpperCase();
+            state.tsoOutput = tryListuserDb2(target);
+            currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (/^SEARCH\s+CLASS\(/i.test(cmd)) {
+            state.tsoOutput = tryDb2Search(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (/^DSN\s+SYSTEM\(/i.test(cmd)) {
+            const r = tryDsnSystem(cmd);
+            if (!r) {
+              state.tsoOutput = `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+              currentScreen = 'tsoCmd'; sendCurrentScreen();
+            } else if (!r.ok) {
+              state.tsoOutput = r.text;
+              currentScreen = 'tsoCmd'; sendCurrentScreen();
+            } else {
+              state.dsnSsid = r.ssid;
+              currentScreen = 'dsn'; state.dsnMsg = r.text; sendCurrentScreen();
+            }
           } else if (/^D(?:ISPLAY)?\s+NET\s*,\s*ID=/i.test(cmd)) {
             state.tsoOutput = tryDisplayNet(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
@@ -1856,6 +2101,47 @@ function handleConnection(socket) {
         }
         break;
 
+      case 'dsn':
+        if (aid === AID_ENTER) {
+          const cmd = inputText.toUpperCase().trim();
+          if (!cmd) { sendCurrentScreen(); break; }
+          log(`[${id}] DSN subcommand: '${cmd}'`);
+          if (cmd === 'END') {
+            state.tsoOutput = '';
+            currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (/^-?DISPLAY\s+DDF$/i.test(cmd)) {
+            state.dsnMsg = tryDisplayDdf();
+            sendCurrentScreen();
+          } else if (/^RUN\s+PROGRAM\(DSNTEP2\)/i.test(cmd)) {
+            currentScreen = 'dsntep2'; state.dsntep2Msg = ''; sendCurrentScreen();
+          } else {
+            state.dsnMsg = `DSN0A001I COMMAND ${cmd} IS NOT RECOGNIZED`;
+            sendCurrentScreen();
+          }
+        } else if (aid === AID_PF3) {
+          state.tsoOutput = ''; currentScreen = 'tsoCmd'; sendCurrentScreen();
+        }
+        break;
+
+      case 'dsntep2':
+        if (aid === AID_ENTER) {
+          // Not uppercased -- real SQL text (string literals, quoted
+          // identifiers) shouldn't be mangled; tryDsntep2Query's matching
+          // is case-insensitive.
+          const sql = inputText.trim();
+          if (!sql) {
+            state.dsnMsg = 'DSNE617I DSNTEP2 ENDED. TOTAL RUN TIME IS 0.1 SECONDS.';
+            currentScreen = 'dsn'; sendCurrentScreen();
+            break;
+          }
+          log(`[${id}] DSNTEP2 SQL: '${sql.slice(0, 60)}...'`);
+          state.dsntep2Msg = tryDsntep2Query(sql);
+          sendCurrentScreen();
+        } else if (aid === AID_PF3) {
+          state.dsnMsg = ''; currentScreen = 'dsn'; sendCurrentScreen();
+        }
+        break;
+
       case 'tsoCmd':
         if (aid === AID_ENTER) {
           const cmd = inputText.toUpperCase().trim();
@@ -1879,6 +2165,28 @@ function handleConnection(socket) {
           } else if (cmd.startsWith('LISTCAT')) {
             state.tsoOutput = tryListcat(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
+          } else if (cmd.startsWith('RLIST ')) {
+            state.tsoOutput = tryDb2Rlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            sendCurrentScreen();
+          } else if (cmd.startsWith('LISTUSER ')) {
+            const target = cmd.slice('LISTUSER '.length).trim().toUpperCase();
+            state.tsoOutput = tryListuserDb2(target);
+            sendCurrentScreen();
+          } else if (/^SEARCH\s+CLASS\(/i.test(cmd)) {
+            state.tsoOutput = tryDb2Search(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            sendCurrentScreen();
+          } else if (/^DSN\s+SYSTEM\(/i.test(cmd)) {
+            const r = tryDsnSystem(cmd);
+            if (!r) {
+              state.tsoOutput = `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+              sendCurrentScreen();
+            } else if (!r.ok) {
+              state.tsoOutput = r.text;
+              sendCurrentScreen();
+            } else {
+              state.dsnSsid = r.ssid;
+              currentScreen = 'dsn'; state.dsnMsg = r.text; sendCurrentScreen();
+            }
           } else if (/^D(?:ISPLAY)?\s+NET\s*,\s*ID=/i.test(cmd)) {
             state.tsoOutput = tryDisplayNet(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
@@ -2053,6 +2361,8 @@ function handleConnection(socket) {
       case 'lockout':   ds = screenRacfLockout(userid);              break;
       case 'ready':
       case 'readyOutput': ds = screenReady(userid, state.readyMsg || ''); state.readyMsg = ''; break;
+      case 'dsn':       ds = screenDsn(state.dsnSsid || '', state.dsnMsg || ''); break;
+      case 'dsntep2':   ds = screenDsntep2(state.dsntep2Msg || '');  break;
       case 'listapf':   ds = screenListapf();                        break;
       case 'lista':     ds = screenLista(userid);                    break;
       case 'tsoCmd':    ds = screenTsoCommand(userid, state.tsoOutput); break;
@@ -2082,22 +2392,29 @@ function handleConnection(socket) {
 function log(msg)   { console.log(`${new Date().toISOString()} [INFO ] ${msg}`); }
 function debug(msg) { if (LOG) console.log(`${new Date().toISOString()} [DEBUG] ${msg}`); }
 
-const server = net.createServer(handleConnection);
-server.listen(PORT, '0.0.0.0', () => {
-  log('─────────────────────────────────────────────────────');
-  log(`  Wren/3270 Mock LPAR Daemon`);
-  log(`  Listening on  tcp://0.0.0.0:${PORT}`);
-  log(`  System ID     ${SYSNAME}`);
-  log(`  LU Name       ${LU_NAME}`);
-  log(`  Protocol      TN3270E + classic TN3270 fallback`);
-  log('─────────────────────────────────────────────────────');
-});
+module.exports = {
+  DB2_SUBSYSTEMS, DB2_DDF, DB2_RACF_PROFILES, DB2_DSNR_PERMITS, DB2_MDSNTB_DETAIL, DB2_RACF_USERS,
+  tryListuserDb2, tryDsntep2Query, tryDsnSystem, tryDisplayDdf, tryDb2Search, tryDb2Rlist,
+};
 
-server.on('error', err => {
-  if (err.code === 'EADDRINUSE') log(`ERROR: Port ${PORT} already in use`);
-  else log(`ERROR: ${err.message}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  const server = net.createServer(handleConnection);
+  server.listen(PORT, '0.0.0.0', () => {
+    log('─────────────────────────────────────────────────────');
+    log(`  Wren/3270 Mock LPAR Daemon`);
+    log(`  Listening on  tcp://0.0.0.0:${PORT}`);
+    log(`  System ID     ${SYSNAME}`);
+    log(`  LU Name       ${LU_NAME}`);
+    log(`  Protocol      TN3270E + classic TN3270 fallback`);
+    log('─────────────────────────────────────────────────────');
+  });
 
-process.on('SIGINT',  () => { log('Shutting down...'); server.close(() => process.exit(0)); });
-process.on('SIGTERM', () => { log('Shutting down...'); server.close(() => process.exit(0)); });
+  server.on('error', err => {
+    if (err.code === 'EADDRINUSE') log(`ERROR: Port ${PORT} already in use`);
+    else log(`ERROR: ${err.message}`);
+    process.exit(1);
+  });
+
+  process.on('SIGINT',  () => { log('Shutting down...'); server.close(() => process.exit(0)); });
+  process.on('SIGTERM', () => { log('Shutting down...'); server.close(() => process.exit(0)); });
+}
