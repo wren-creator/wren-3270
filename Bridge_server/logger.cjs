@@ -6,7 +6,8 @@
 const { EventEmitter } = require('events');
 
 const LEVELS = { debug: 0, info: 1, warn: 2, error: 3 };
-const currentLevel = LEVELS[process.env.LOG_LEVEL || 'info'] ?? 1;
+const envLevel = (process.env.LOG_LEVEL || 'info').toLowerCase();
+const currentLevel = LEVELS[envLevel] ?? LEVELS.info;
 
 // Ring buffer for live log viewer (last 2000 entries)
 const LOG_BUFFER_MAX = 2000;

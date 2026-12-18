@@ -252,12 +252,28 @@ export async function startDb2AuthScan() {
 
       const allText = await _collectTsoOutput(6000);
 
-      // Parse profile names: non-message lines that look like RACF resource names
+      // Parse profile names: non-message lines that look like RACF resource names.
+      // Confirmed live against a real SEARCH CLASS(DSNR) listing (2026-12-18,
+      // iplxec-toolkit) that returned 16 real profiles but was reported as "0
+      // profiles found" — three stacked causes, all fixed here:
+      //   1. RACF's generic-profile wildcards % and * show up inside the name
+      //      itself (D%%%.BATCH, DIH1.WLMENV.DIH1*), and the old character
+      //      class didn't allow either.
+      //   2. RACF appends a literal " (G)" after any profile that matched
+      //      generically rather than discretely — also not allowed before.
+      //   3. The bare "DSN" prefix in the exclude list (meant to filter DB2
+      //      message IDs like DSNL004I) also threw out real profile names at
+      //      this shop that happen to start with DSN (DSN8.*, DSNG.*, DSNY.*),
+      //      which is most of them, since DB2-related profiles are routinely
+      //      named after the subsystem. Narrowed to the actual DSN message-ID
+      //      shape (DSN + one letter + digits + one letter, e.g. DSNL004I),
+      //      which a dotted profile name never matches. Underscore (I_COBOL,
+      //      T_JAVA) added to the character class too, also seen live.
       const seen = new Set();
       for (const raw of allText.split('\n')) {
         const line = raw.trim();
-        if (!line || /^(READY|IKJ|ICH|IRR|\*\*\*|IEF|DSN|NO PROFILES|SEARCH FOUND)/.test(line)) continue;
-        if (/^[A-Z0-9@#$][A-Z0-9@#$.]{0,50}$/.test(line) && !seen.has(line)) {
+        if (!line || /^(READY|IKJ|ICH|IRR|\*\*\*|IEF|DSN[A-Z]\d{3,5}[A-Z]\b|NO PROFILES|NO ENTRIES|SEARCH FOUND)/.test(line)) continue;
+        if (/^[A-Z0-9@#$%*_][A-Z0-9@#$%*_.]{0,50}(\s+\(G\))?$/.test(line) && !seen.has(line)) {
           seen.add(line);
           _authResults.push({ cls, profile: line, ts: new Date().toISOString() });
         }

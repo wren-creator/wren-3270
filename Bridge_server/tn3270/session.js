@@ -479,9 +479,9 @@ class Tn3270Session extends EventEmitter {
    if (emit) this._emitScreen();
   }
 
-  // Erase from (row,col) to end of line, then type text starting there, with a
-  // single screen emit so recalled commands appear in place instead of being
-  // animated one character at a time.
+  // Erase the whole unprotected field run starting at (row,col), then type
+  // text starting there, with a single screen emit so recalled commands
+  // appear in place instead of being animated one character at a time.
   fillField(row, col, text) {
    // A bad address (the browser sends NaN as null) used to erase and type
    // along row 0, over the screen header, and send nothing on ENTER. Refuse
@@ -490,8 +490,26 @@ class Tn3270Session extends EventEmitter {
      logger.warn(`[ws:${this.wsId}] fillField ignored: bad address row=${row} col=${col}`);
      return;
    }
-   const cols = this.cols || 80;
-   for (let c = col; c <= cols - 1; c++) this.eraseAt(row, c, false);
+   let addr = row * this.cols + col;
+   if (this.buffer[addr] && this.buffer[addr].fa !== undefined) addr++;
+
+   // Blank forward through the same extent typeAt() would be willing to
+   // write into — not just the rest of this one screen row. A field that
+   // spans several physical rows for a long command (e.g. DSNTEP2's SQL
+   // input area, see db2.js) used to leave an earlier, longer command's
+   // tail sitting on the rows after it when a shorter one was typed next,
+   // still there to be submitted alongside it. Ported from iplxec-toolkit,
+   // confirmed live there 2026-12-18.
+   let a = addr, writable = true;
+   for (; a < this.buffer.length; a++) {
+     const cell = this.buffer[a];
+     if (!cell) continue;
+     if (cell.fa !== undefined) { writable = !(cell.fa & FA_PROTECTED); continue; }
+     if (!writable) break;
+     cell.char = 0x00;
+     cell.modified = true;
+   }
+
    // One call for the whole string, not one per character — typeAt() itself
    // now walks field boundaries correctly and leaves cursorAddr pointing
    // just past the last cell it wrote.
