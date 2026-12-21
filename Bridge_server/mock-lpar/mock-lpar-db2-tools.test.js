@@ -135,6 +135,42 @@ test('tryDsntep2Query: an unrecognized query reports a real-shaped SQLCODE -204 
   assert.match(out, /DSNT408I SQLCODE = -204/);
 });
 
+// RLIST STARTED -- closes the STC Profile Scanner's (public/js/sdsf.js
+// Tool 2) mock-coverage gap. Also covers the real bug found while building
+// this: the scanner used to look for ICH10006I as its "no profile" signal,
+// which IBM's RACF command-message docs confirm is an unrelated RDEFINE
+// message, not a profile-not-found message at all. ICH13003I is RLIST's
+// real generic "not found" message (command processor 13), same one this
+// file's own DB2 RLIST handlers already use.
+test('tryRlistStarted: a profiled STC reports USER/GROUP/PRIVILEGED/TRUSTED lines', () => {
+  const r = lpar.tryRlistStarted('RLIST STARTED TCPIP.* ALL');
+  assert.match(r, /USER TO BE ASSOCIATED:\s*TCPIP/);
+  assert.match(r, /GROUP:\s*STCGROUP/);
+  assert.match(r, /PRIVILEGED:\s*NO/);
+  assert.match(r, /TRUSTED:\s*YES/);
+});
+
+test('tryRlistStarted: the deliberately PRIVILEGED STC reports PRIVILEGED: YES', () => {
+  const r = lpar.tryRlistStarted('RLIST STARTED RACF.* ALL');
+  assert.match(r, /PRIVILEGED:\s*YES/);
+});
+
+test('tryRlistStarted: an unprofiled STC reports the real RLIST "not found" message, not ICH10006I', () => {
+  const r = lpar.tryRlistStarted('RLIST STARTED FTPD.* ALL');
+  assert.match(r, /ICH13003I FTPD\.\* NOT FOUND/);
+});
+
+test('tryRlistStarted: DB2 address-space STCs for both mock subsystems are profiled', () => {
+  const mstr = lpar.tryRlistStarted('RLIST STARTED DSN8MSTR.* ALL');
+  assert.match(mstr, /USER TO BE ASSOCIATED:\s*DSN8MSTR/);
+  const dbm1 = lpar.tryRlistStarted('RLIST STARTED DB2PDBM1.* ALL');
+  assert.match(dbm1, /USER TO BE ASSOCIATED:\s*DB2PDBM1/);
+});
+
+test('tryRlistStarted: a non-RLIST-STARTED command is not recognized', () => {
+  assert.equal(lpar.tryRlistStarted('RLIST DSNR DSN8.BATCH ALL'), null);
+});
+
 // Mirrors db2.js's own _parseDsntep2Rows: anchor on the ruler lines, not on
 // whatever line happens to contain all the column names (that's the bug
 // this session found and fixed).

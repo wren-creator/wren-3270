@@ -184,8 +184,16 @@ export function sdsfGetStcNames() {
 
 // ── Tool 2: STC Profile Scanner ───────────────────────────────────────────
 // At TSO READY, issues RLIST STARTED stcname.* per STC name.
-// ICH10006I = no RACF STARTED profile = runs under default user = risk.
+// ICH13003I = no RACF STARTED profile = runs under default user = risk.
 // Also extracts USER= and PRIVILEGED= when a profile exists.
+// Fixed 2026-12-21: this used to check for ICH10006I, which IBM's RACF
+// command-message docs confirm is actually an unrelated RDEFINE message
+// (the SETROPTS REFRESH reminder), not a "profile not found" signal at
+// all -- so this branch could never fire against a real system. RLIST's
+// generic profile-not-found message is ICH13003I (same one the DB2 RLIST
+// mock handlers already use), confirmed against IBM's RACF command
+// message reference. Caught while building the mock-side RLIST STARTED
+// handler that this tool had no mock coverage for at all.
 
 const DEFAULT_STC_NAMES = [
   'JES2', 'JES3', 'VTAM', 'RACF', 'SMF',
@@ -203,7 +211,7 @@ function _stcStatus(msg) {
 }
 
 function _parseStartedProfile(stcName, text) {
-  if (/ICH10006I/i.test(text)) {
+  if (/ICH13003I/i.test(text)) {
     return { stc: stcName, status: 'NO_PROFILE', user: null, group: null, privileged: false, risk: 'HIGH' };
   }
   const userM  = text.match(/USER TO BE ASSOCIATED[:\s]+(\S+)/i);

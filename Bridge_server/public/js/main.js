@@ -18,6 +18,7 @@ import './ui.js';
 import './probe.js';
 import './fuzz.js';
 import './db2.js';
+import './mq.js';
 import './recon.js';
 import './transit.js';
 import './syscheck.js';

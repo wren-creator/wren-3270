@@ -321,6 +321,7 @@ export function handleBridgeMsg(sid, msg) {
         state.cursorRow = msg.cursorRow ?? 0; state.cursorCol = msg.cursorCol ?? 0;
         window.probeOnScreen?.(msg);
         window.db2OnScreen?.(msg);
+        window.mqOnScreen?.(msg);
         window.reconOnScreen?.(msg);
         window.tpfOnScreen?.(msg);
         window.syscheckOnScreen?.(msg);

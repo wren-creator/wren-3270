@@ -1545,6 +1545,281 @@ function tryDb2Rlist(cmd) {
   return lines.join('\n');
 }
 
+// ── RACF STARTED class (STC identity) ─────────────────────────────────────
+// Closes the STC Profile Scanner's mock-coverage gap (public/js/sdsf.js
+// Tool 2, tracked since 2026-10-11). RLIST's own "profile not found"
+// message is confirmed against IBM's RACF command-message docs as the
+// generic ICH13003I (command processor 13 -- the same one this file's DB2
+// RLIST handlers above already use), never a STARTED-specific message;
+// there isn't one. The exact column layout of a STARTED profile's STDATA
+// segment (USER/GROUP/PRIVILEGED/TRUSTED/TRACE) is not independently
+// confirmed against a real RLIST STARTED transcript -- these field names
+// are real (RACF Security Administrator's Guide), the literal screen
+// formatting is this mock's own stand-in, same caveat tier as the z/VM
+// VSWITCH access-list note elsewhere in this fleet.
+// Seeded mix: most of the scanner's default wordlist profiled normally,
+// RACF.* deliberately PRIVILEGED (bypasses all RACF checks -- the
+// teaching-moment finding), FTPD.*/SYSLOG.* left unprofiled (HIGH, runs as
+// the default user), plus the two DB2 subsystems' own address-space STCs
+// (conventional <ssid>MSTR/DBM1/DIST/IRLM naming) so the DB2-aware tools
+// this scanner is often run alongside get real per-item results too.
+const STARTED_PROFILES = {
+  'JES2.*':     { user: 'JES2',     group: 'STCGROUP', privileged: false, trusted: true  },
+  'JES3.*':     { user: 'JES3',     group: 'STCGROUP', privileged: false, trusted: true  },
+  'VTAM.*':     { user: 'VTAM',     group: 'STCGROUP', privileged: false, trusted: true  },
+  'RACF.*':     { user: 'RACF',     group: 'STCGROUP', privileged: true,  trusted: false },
+  'SMF.*':      { user: 'SMF',      group: 'STCGROUP', privileged: false, trusted: true  },
+  'TCPIP.*':    { user: 'TCPIP',    group: 'STCGROUP', privileged: false, trusted: true  },
+  'CATALOG.*':  { user: 'CATALOG',  group: 'STCGROUP', privileged: false, trusted: true  },
+  'DFHSM.*':    { user: 'DFHSM',    group: 'STCGROUP', privileged: false, trusted: false },
+  'DFRMM.*':    { user: 'DFRMM',    group: 'STCGROUP', privileged: false, trusted: false },
+  'PCAUTH.*':   { user: 'PCAUTH',   group: 'STCGROUP', privileged: false, trusted: true  },
+  'RASP.*':     { user: 'RASP',     group: 'STCGROUP', privileged: false, trusted: false },
+  'CONSOLE.*':  { user: 'CONSOLE',  group: 'STCGROUP', privileged: false, trusted: false },
+  'OPER.*':     { user: 'OPER',     group: 'STCGROUP', privileged: false, trusted: false },
+  'MASTER.*':   { user: 'MASTER',   group: 'STCGROUP', privileged: false, trusted: true  },
+  // FTPD.*, SYSLOG.* intentionally absent: demonstrates "no STARTED
+  // profile == runs as the default user" (HIGH in sdsf.js's classifier).
+  'DSN8MSTR.*': { user: 'DSN8MSTR', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DSN8DBM1.*': { user: 'DSN8DBM1', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DSN8DIST.*': { user: 'DSN8DIST', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DSN8IRLM.*': { user: 'DSN8IRLM', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DB2PMSTR.*': { user: 'DB2PMSTR', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DB2PDBM1.*': { user: 'DB2PDBM1', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DB2PDIST.*': { user: 'DB2PDIST', group: 'DB2GRP',   privileged: false, trusted: false },
+  'DB2PIRLM.*': { user: 'DB2PIRLM', group: 'DB2GRP',   privileged: false, trusted: false },
+};
+
+function tryRlistStarted(cmd) {
+  const m = /^RLIST\s+STARTED\s+([\w$#@]+\.\*)(?:\s+ALL)?$/i.exec(cmd.trim());
+  if (!m) return null;
+  const profile = m[1].toUpperCase();
+  const detail = STARTED_PROFILES[profile];
+  if (!detail) return `ICH13003I ${profile} NOT FOUND`;
+  return [
+    'CLASS      NAME',
+    '-----      ----',
+    `STARTED    ${profile}`,
+    '',
+    'STARTED INFORMATION',
+    '--------------------',
+    `USER TO BE ASSOCIATED: ${detail.user}`,
+    `GROUP: ${detail.group}`,
+    `PRIVILEGED: ${detail.privileged ? 'YES' : 'NO'}`,
+    `TRUSTED: ${detail.trusted ? 'YES' : 'NO'}`,
+    'TRACE: NO',
+  ].join('\n');
+}
+
+// ── MQ mock data (new -- no port, no prior tool existed) ──────────────────
+// MQSC command syntax, DISPLAY attribute names (CHLAUTH, MCAUSER, SSLCIPH,
+// USAGE, GET/PUT) and what they mean are real and documented: IBM MQ's
+// "Securing IBM MQ" docs, the MQSC Command Reference, and the Channel
+// Authentication Records pages. Confirmed against IBM MQ for z/OS's own
+// "Sources from which you can issue MQSC commands on z/OS" page: a z/OS
+// console MQSC command takes the literal form "/cpf command", where cpf is
+// the queue manager's configured command prefix -- and DISPLAY QMGR,
+// CHANNEL, CHSTATUS, CHLAUTH, QLOCAL and SECURITY are all listed as valid
+// from the console. This mock's own stand-ins, NOT independently confirmed
+// against a real MQ-for-z/OS console transcript: the exact literal
+// message-ID/column layout of each DISPLAY response below (styled on this
+// file's existing DB2 CSQ-prefixed messages for visual consistency, not
+// copied from a real transcript) and the cpf == queue manager name
+// convention (common in practice, not IBM-guaranteed). Same caveat tier as
+// the RLIST STARTED block above.
+//
+// Seeded weak posture, deliberately a mix, not all-bad: SYSTEM.DEF.SVRCONN
+// left enabled with a blank MCAUSER and no CHLAUTH record at all (on a
+// real queue manager this ships blocked by default -- modeling it as
+// present and unblocked teaches "someone removed the out-of-the-box
+// protection", not an invented flaw) and no TLS; APP1.SVRCONN has a CHLAUTH
+// BLOCKUSER rule but still negotiates no TLS; the TO.MQT1/TO.MQP1
+// sender/receiver pair crossing the two mock queue managers also carries
+// no TLS (the pair the traffic-capture feature below taps); PUBLIC holds
+// UPDATE on the dead-letter queue's RACF profile; and HARDENED.SVRCONN is
+// the contrast case -- CHLAUTH rules, a real MCAUSER, and TLS all present.
+const MQ_QMGRS = {
+  MQP1: { platform: 'MVS', level: '9.3.0' },
+  MQT1: { platform: 'MVS', level: '9.3.0' },
+};
+
+const MQ_CHANNELS = {
+  'SYSTEM.DEF.SVRCONN':  { chltype: 'SVRCONN', mcauser: '',          sslciph: '',                               status: 'INACTIVE' },
+  'SYSTEM.ADMIN.SVRCONN':{ chltype: 'SVRCONN', mcauser: 'MQADMIN',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', status: 'INACTIVE' },
+  'APP1.SVRCONN':        { chltype: 'SVRCONN', mcauser: 'APPMQUSR',  sslciph: '',                               status: 'RUNNING'  },
+  'TO.MQT1':             { chltype: 'SDR',     mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
+  'TO.MQP1':             { chltype: 'RCVR',    mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
+  'CLUSSDR.MQP1':        { chltype: 'CLUSSDR', mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
+  'HARDENED.SVRCONN':    { chltype: 'SVRCONN', mcauser: 'SVCUSER',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', status: 'INACTIVE' },
+};
+
+// Present == a CHLAUTH record exists for that channel. SYSTEM.DEF.SVRCONN
+// and SYSTEM.ADMIN.SVRCONN deliberately have none (see caveat above).
+const MQ_CHLAUTH = {
+  'APP1.SVRCONN':     [{ type: 'BLOCKUSER',   usersrc: 'MAP', match: '*MQADMIN'  }],
+  'HARDENED.SVRCONN': [{ type: 'BLOCKUSER',   usersrc: 'MAP', match: '*MQADMIN'  },
+                       { type: 'ADDRESSMAP',  usersrc: 'MAP', match: '10.1.1.0/24' }],
+};
+
+const MQ_QUEUES = {
+  'SYSTEM.DEAD.LETTER.QUEUE':    { usage: 'NORMAL', get: 'ENABLED', put: 'ENABLED' },
+  'SYSTEM.ADMIN.COMMAND.QUEUE':  { usage: 'NORMAL', get: 'ENABLED', put: 'ENABLED' },
+  'SYSTEM.CLUSTER.COMMAND.QUEUE':{ usage: 'NORMAL', get: 'ENABLED', put: 'ENABLED' },
+};
+
+// RACF general-resource classes for MQ (same SEARCH CLASS/RLIST mechanic
+// the DB2 block above already uses for DSNR/MDSNTB/etc -- MQADMIN,
+// MQQUEUE and MQCONN are real RACF classes documented in IBM MQ's security
+// docs). Deliberate finding: PUBLIC holds UPDATE on the dead-letter
+// queue's own RACF profile, so anything that lands there (including a
+// message a sender/receiver channel couldn't deliver) is PUBLIC-readable.
+const MQ_RACF_PROFILES = {
+  MQADMIN: ['MQP1.DISPLAY', 'MQP1.CONTEXT.* (G)'],
+  MQQUEUE: ['MQP1.SYSTEM.DEAD.LETTER.QUEUE', 'MQP1.APP1.** (G)'],
+  MQCONN:  ['MQP1.BATCH', 'MQP1.CHIN'],
+};
+
+const MQ_RACF_PERMITS = {
+  'MQP1.SYSTEM.DEAD.LETTER.QUEUE': [{ id: 'PUBLIC', access: 'UPDATE' }],
+  'MQP1.APP1.**':                  [{ id: 'APPGRP', access: 'UPDATE' }],
+  'MQP1.DISPLAY':                  [{ id: 'PUBLIC', access: 'READ' }],
+  'MQP1.BATCH':                    [{ id: 'PUBLIC', access: 'READ' }],
+  'MQP1.CHIN':                     [{ id: 'MQADMIN', access: 'READ' }],
+};
+
+function _mqGlobMatch(name, pattern) {
+  if (pattern === '*') return true;
+  const re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i');
+  return re.test(name);
+}
+
+function tryMqDisplayQmgr(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+QMGR$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  const qm = MQ_QMGRS[cpf];
+  if (!qm) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  return [
+    `CSQ9022I ${cpf} CSQMDRTC DISPLAY QMGR DETAILS`,
+    `   QMNAME(${cpf})                         PLATFORM(${qm.platform})`,
+    `   CMDLEVEL(${qm.level})                  CHLAUTH(ENABLED)`,
+    `CSQ9023I ${cpf} CSQMDRTC DISPLAY QMGR NORMAL COMPLETION`,
+  ].join('\n');
+}
+
+function tryMqDisplaySecurity(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+SECURITY$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  if (!MQ_QMGRS[cpf]) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  return [
+    `CSQ9022I ${cpf} CSQMDRTC DISPLAY SECURITY DETAILS`,
+    `   SECSW(ON)                              CONNAUTH(SYSTEM.DEFAULT.AUTHINFO)`,
+    `CSQ9023I ${cpf} CSQMDRTC DISPLAY SECURITY NORMAL COMPLETION`,
+  ].join('\n');
+}
+
+function tryMqDisplayChannel(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+CHANNEL\(([\w$#@.*]+)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  if (!MQ_QMGRS[cpf]) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  const pattern = m[2].toUpperCase();
+  const names = Object.keys(MQ_CHANNELS).filter(n => _mqGlobMatch(n, pattern));
+  if (!names.length) return `CSQ9023E ${cpf} CSQMDRTC NO CHANNELS FOUND MATCHING ${pattern}`;
+  const lines = [`CSQ9022I ${cpf} CSQMDRTC DISPLAY CHANNEL DETAILS`];
+  for (const name of names) {
+    const c = MQ_CHANNELS[name];
+    lines.push(`   CHANNEL(${name})`);
+    lines.push(`      CHLTYPE(${c.chltype})  MCAUSER(${c.mcauser})  SSLCIPH(${c.sslciph})`);
+  }
+  lines.push(`CSQ9023I ${cpf} CSQMDRTC DISPLAY CHANNEL NORMAL COMPLETION`);
+  return lines.join('\n');
+}
+
+function tryMqDisplayChstatus(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+CHSTATUS\(([\w$#@.*]+)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  if (!MQ_QMGRS[cpf]) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  const pattern = m[2].toUpperCase();
+  const names = Object.keys(MQ_CHANNELS).filter(n => _mqGlobMatch(n, pattern));
+  if (!names.length) return `CSQ9023E ${cpf} CSQMDRTC NO CHANNEL STATUS FOUND MATCHING ${pattern}`;
+  const lines = [`CSQ9022I ${cpf} CSQMDRTC DISPLAY CHSTATUS DETAILS`];
+  for (const name of names) {
+    const c = MQ_CHANNELS[name];
+    lines.push(`   CHANNEL(${name})  CHLTYPE(${c.chltype})  STATUS(${c.status})`);
+  }
+  lines.push(`CSQ9023I ${cpf} CSQMDRTC DISPLAY CHSTATUS NORMAL COMPLETION`);
+  return lines.join('\n');
+}
+
+function tryMqDisplayChlauth(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+CHLAUTH\(([\w$#@.*]+)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  if (!MQ_QMGRS[cpf]) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  const pattern = m[2].toUpperCase();
+  const names = Object.keys(MQ_CHANNELS).filter(n => _mqGlobMatch(n, pattern));
+  const lines = [];
+  let any = false;
+  for (const name of names) {
+    const rules = MQ_CHLAUTH[name];
+    if (!rules || !rules.length) continue;
+    any = true;
+    lines.push(`   CHANNEL(${name})`);
+    rules.forEach(r => lines.push(`      TYPE(${r.type})  USERSRC(${r.usersrc})  MATCH(${r.match})`));
+  }
+  if (!any) return `CSQ9023E ${cpf} CSQMDRTC NO CHLAUTH RECORDS FOUND MATCHING ${pattern}`;
+  return [`CSQ9022I ${cpf} CSQMDRTC DISPLAY CHLAUTH DETAILS`, ...lines,
+    `CSQ9023I ${cpf} CSQMDRTC DISPLAY CHLAUTH NORMAL COMPLETION`].join('\n');
+}
+
+function tryMqDisplayQlocal(cmd) {
+  const m = /^\/([\w$#@]{1,4})\s+DISPLAY\s+QLOCAL\(([\w$#@.*]+)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cpf = m[1].toUpperCase();
+  if (!MQ_QMGRS[cpf]) return `CSQ9022E ${cpf} COMMAND PREFIX NOT RECOGNIZED`;
+  const pattern = m[2].toUpperCase();
+  const names = Object.keys(MQ_QUEUES).filter(n => _mqGlobMatch(n, pattern));
+  if (!names.length) return `CSQ9023E ${cpf} CSQMDRTC NO QUEUES FOUND MATCHING ${pattern}`;
+  const lines = [`CSQ9022I ${cpf} CSQMDRTC DISPLAY QLOCAL DETAILS`];
+  for (const name of names) {
+    const q = MQ_QUEUES[name];
+    lines.push(`   QUEUE(${name})`);
+    lines.push(`      USAGE(${q.usage})  GET(${q.get})  PUT(${q.put})`);
+  }
+  lines.push(`CSQ9023I ${cpf} CSQMDRTC DISPLAY QLOCAL NORMAL COMPLETION`);
+  return lines.join('\n');
+}
+
+function tryMqConsole(cmd) {
+  return tryMqDisplayQmgr(cmd) || tryMqDisplaySecurity(cmd) || tryMqDisplayChannel(cmd) ||
+    tryMqDisplayChstatus(cmd) || tryMqDisplayChlauth(cmd) || tryMqDisplayQlocal(cmd);
+}
+
+function tryMqSearch(cmd) {
+  const m = /^SEARCH\s+CLASS\((MQADMIN|MQQUEUE|MQCONN)\)$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cls = m[1].toUpperCase();
+  const profiles = MQ_RACF_PROFILES[cls];
+  if (!profiles || !profiles.length) return 'ICH13003I NO ENTRIES MEET SEARCH CRITERIA';
+  return profiles.join('\n');
+}
+
+function tryMqRlist(cmd) {
+  const m = /^RLIST\s+(MQADMIN|MQQUEUE|MQCONN)\s+([\w$#@.*]+)(?:\s+ALL)?$/i.exec(cmd.trim());
+  if (!m) return null;
+  const cls = m[1].toUpperCase();
+  const profile = m[2].toUpperCase();
+  const permits = MQ_RACF_PERMITS[profile];
+  if (!permits) return `ICH13003I ${profile} NOT FOUND`;
+  const lines = ['CLASS      NAME', '-----      ----', `${cls.padEnd(11)}${profile}`, '',
+    'ID            ACCESS    ACCESS COUNT', '----          ------    ------------'];
+  permits.forEach(p => lines.push(`${p.id.padEnd(14)}${p.access.padEnd(10)}00.001`));
+  return lines.join('\n');
+}
+
 // DSN> subcommand screen -- same one-command-line shape as screenCemt would
 // use in iplxec-toolkit; this mock doesn't carry CEMT, so built standalone.
 function screenDsn(ssid, msg = '') {
@@ -2037,14 +2312,14 @@ function handleConnection(socket) {
             state.tsoOutput = tryListcat(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
           } else if (cmd.startsWith('RLIST ')) {
-            state.tsoOutput = tryDb2Rlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            state.tsoOutput = tryDb2Rlist(cmd) || tryRlistStarted(cmd) || tryMqRlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
           } else if (cmd.startsWith('LISTUSER ')) {
             const target = cmd.slice('LISTUSER '.length).trim().toUpperCase();
             state.tsoOutput = tryListuserDb2(target);
             currentScreen = 'tsoCmd'; sendCurrentScreen();
           } else if (/^SEARCH\s+CLASS\(/i.test(cmd)) {
-            state.tsoOutput = tryDb2Search(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            state.tsoOutput = tryDb2Search(cmd) || tryMqSearch(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
           } else if (/^DSN\s+SYSTEM\(/i.test(cmd)) {
             const r = tryDsnSystem(cmd);
@@ -2060,6 +2335,9 @@ function handleConnection(socket) {
             }
           } else if (/^D(?:ISPLAY)?\s+NET\s*,\s*ID=/i.test(cmd)) {
             state.tsoOutput = tryDisplayNet(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            currentScreen = 'tsoCmd'; sendCurrentScreen();
+          } else if (cmd.startsWith('/')) {
+            state.tsoOutput = tryMqConsole(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             currentScreen = 'tsoCmd'; sendCurrentScreen();
           } else if (/^ALLOC(ATE)?\b/.test(cmd)) {
             const result = tryAllocate(cmd, userid);
@@ -2166,14 +2444,14 @@ function handleConnection(socket) {
             state.tsoOutput = tryListcat(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
           } else if (cmd.startsWith('RLIST ')) {
-            state.tsoOutput = tryDb2Rlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            state.tsoOutput = tryDb2Rlist(cmd) || tryRlistStarted(cmd) || tryMqRlist(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
           } else if (cmd.startsWith('LISTUSER ')) {
             const target = cmd.slice('LISTUSER '.length).trim().toUpperCase();
             state.tsoOutput = tryListuserDb2(target);
             sendCurrentScreen();
           } else if (/^SEARCH\s+CLASS\(/i.test(cmd)) {
-            state.tsoOutput = tryDb2Search(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            state.tsoOutput = tryDb2Search(cmd) || tryMqSearch(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
           } else if (/^DSN\s+SYSTEM\(/i.test(cmd)) {
             const r = tryDsnSystem(cmd);
@@ -2189,6 +2467,9 @@ function handleConnection(socket) {
             }
           } else if (/^D(?:ISPLAY)?\s+NET\s*,\s*ID=/i.test(cmd)) {
             state.tsoOutput = tryDisplayNet(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
+            sendCurrentScreen();
+          } else if (cmd.startsWith('/')) {
+            state.tsoOutput = tryMqConsole(cmd) || `IKJ56500I COMMAND ${cmd} NOT FOUND`;
             sendCurrentScreen();
           } else if (/^ALLOC(ATE)?\b/.test(cmd)) {
             const result = tryAllocate(cmd, userid);
@@ -2395,6 +2676,10 @@ function debug(msg) { if (LOG) console.log(`${new Date().toISOString()} [DEBUG] 
 module.exports = {
   DB2_SUBSYSTEMS, DB2_DDF, DB2_RACF_PROFILES, DB2_DSNR_PERMITS, DB2_MDSNTB_DETAIL, DB2_RACF_USERS,
   tryListuserDb2, tryDsntep2Query, tryDsnSystem, tryDisplayDdf, tryDb2Search, tryDb2Rlist,
+  STARTED_PROFILES, tryRlistStarted,
+  MQ_QMGRS, MQ_CHANNELS, MQ_CHLAUTH, MQ_QUEUES, MQ_RACF_PROFILES, MQ_RACF_PERMITS,
+  tryMqDisplayQmgr, tryMqDisplaySecurity, tryMqDisplayChannel, tryMqDisplayChstatus,
+  tryMqDisplayChlauth, tryMqDisplayQlocal, tryMqConsole, tryMqSearch, tryMqRlist,
 };
 
 if (require.main === module) {
