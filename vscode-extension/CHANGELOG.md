@@ -16,7 +16,12 @@
 ## Unreleased (2)
 
 - Added: `Open Wire Inspector` command, opening `/wire` as its own panel
-  (same treatment as Session Viewer and Proxy Viewer). Note: the in-page
-  replay feature still needs a live `window.opener` link back to the
-  session tab, so it won't work from this standalone panel — tracked on
-  the roadmap.
+  (same treatment as Session Viewer and Proxy Viewer).
+
+## Unreleased (3)
+
+- Fixed (bridge-side, no extension changes needed): Wire Inspector's
+  replay button used to need a `window.opener` link back to the session
+  tab, so it silently did nothing from this standalone panel. Replay now
+  goes through the bridge server (`POST /api/wire/replay`), so it works
+  the same here as it does in a regular browser tab.

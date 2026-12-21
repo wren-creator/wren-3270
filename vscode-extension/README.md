@@ -61,7 +61,7 @@ to him for that approach.
 | `Wren/3270: Reconnect Terminal View` | Reloads the panel (fresh WebSocket session). |
 | `Wren/3270: Open Session Viewer` | Opens `/traffic` in its own panel. |
 | `Wren/3270: Open Proxy Viewer` | Opens `/logs` in its own panel. |
-| `Wren/3270: Open Wire Inspector` | Opens `/wire` in its own panel (viewing only, see note below on replay). |
+| `Wren/3270: Open Wire Inspector` | Opens `/wire` in its own panel, replay included. |
 | `Wren/3270: Run Open Macro File` | Runs the active editor's macro JSON against an LPAR profile you pick, via `/api/macro-run`. |
 
 ### A note on the in-page popup tools
@@ -75,13 +75,12 @@ nothing visible. `Wren/3270: Open Session Viewer`,
 sidestep that by opening the `/traffic`, `/logs`, and `/wire` routes
 directly as their own panels.
 
-Wire Inspector's **replay** button is the one exception: it genuinely
-needs a live `window.opener` link back to the session tab to resend a
-captured record over that session's actual WebSocket, and a standalone
-panel doesn't have that link, so replay silently won't do anything there
-either. Viewing captured traffic works fine; use the browser tab (not the
-VS Code panel) when you need to replay a record. See the roadmap for the
-idea of fixing this properly.
+Wire Inspector's **replay** button used to be the one exception here: it
+used to reach back into the main window via `window.opener` to resend a
+captured record over that session's live WebSocket, which a standalone
+panel doesn't have. Replay now goes through the bridge server instead
+(`POST /api/wire/replay`, keyed by the session's `wsId`), so it works the
+same from this panel as it does in a regular browser tab.
 
 `Open Session Viewer` lands in its own column (to the right of the
 terminal view) by calling Simple Browser's internal `simpleBrowser.api.open`

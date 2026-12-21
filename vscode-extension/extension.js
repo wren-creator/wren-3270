@@ -34,10 +34,11 @@ function openTerminal() {
 // can't spawn those, so the click does nothing when the client is
 // embedded. Each is just a server route though, so open it directly as
 // its own Simple Browser panel instead of depending on the in-page popup
-// working. Wire Inspector's own **replay** button still won't work from
-// here — it needs a live window.opener link back to the session tab,
-// which a standalone panel doesn't have — but viewing captured traffic
-// works fine.
+// working. Wire Inspector's replay button used to need a window.opener
+// link back to the session tab for this same reason, but replay now goes
+// through the bridge server (routes/wire.js's /api/wire/replay) instead,
+// so it works the same whether this is a standalone panel or a browser
+// tab — no extension-side change needed for that part.
 async function openBridgeRoute(route, label) {
   const { bridgeUrl } = getConfig();
   const url = `${bridgeUrl}${route}`;

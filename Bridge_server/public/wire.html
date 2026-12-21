@@ -419,10 +419,20 @@ function highlightRange(range) {
   }
 }
 
-function replayRecord(r) {
-  if (!window.opener || window.opener.closed) { alert('Main Wren window is not open — cannot replay.'); return; }
-  const ok = window.opener.wireReplaySend?.(r.wsId, r.raw, r.no);
-  if (!ok) alert(`Session #${r.wsId} is not currently connected — cannot replay.`);
+async function replayRecord(r) {
+  try {
+    const res = await fetch('/api/wire/replay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wsId: r.wsId, hex: r.raw, no: r.no }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      alert(body.error || `Session #${r.wsId} is not currently connected — cannot replay.`);
+    }
+  } catch (err) {
+    alert(`Replay failed: ${err.message}`);
+  }
 }
 
 // ── Legend toggles ───────────────────────────────────────────────

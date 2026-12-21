@@ -127,19 +127,5 @@ export function openWireInspector() {
   window.open('/wire', 'wireInspector', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=no`);
 }
 
-// Called by the Wire Inspector popup (via window.opener) to replay a
-// captured outbound record into the session it actually belongs to —
-// each browser WebSocket maps to exactly one bridge session (wsId), so
-// the replay has to go out over that same connection, not a new one.
-export function wireReplaySend(wsId, hex, no) {
-  for (const s of state.sessions.values()) {
-    if (s.wsId === wsId && s.ws && s.ws.readyState === WebSocket.OPEN) {
-      s.ws.send(JSON.stringify({ type: 'sec.wireReplay', hex, no }));
-      return true;
-    }
-  }
-  return false;
-}
-
 // Assign to window so onclick attributes and dynamic HTML can use them
-Object.assign(window, { esc, escAttr, saveAs, exportFindingsJson, openTrafficViewer, openLogsViewer, openWireInspector, wireReplaySend });
+Object.assign(window, { esc, escAttr, saveAs, exportFindingsJson, openTrafficViewer, openLogsViewer, openWireInspector });
