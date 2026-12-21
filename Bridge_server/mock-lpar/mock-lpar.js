@@ -1643,14 +1643,23 @@ const MQ_QMGRS = {
   MQT1: { platform: 'MVS', level: '9.3.0' },
 };
 
+// compmsg added 2026-12-21: COMPMSG is a real, documented IBM MQ channel
+// attribute (message compression -- NONE/RLE/ZLIBFAST/ZLIBHIGH/ANY, a
+// negotiated list on a real channel, simplified to one value here). The
+// cross-LPAR TO.MQT1/TO.MQP1 pair carries ZLIBHIGH, modeling the common
+// real-world reason a site turns compression on in the first place
+// (throughput on a cross-LPAR/cross-site link) -- paired with its already
+// -seeded blank SSLCIPH, this is the one channel pair in this mock that
+// combines "no TLS" with "compression enabled," the specific attribute
+// combination the TLS/Cipher Exposure Audit's Tool 4 now calls out by name.
 const MQ_CHANNELS = {
-  'SYSTEM.DEF.SVRCONN':  { chltype: 'SVRCONN', mcauser: '',          sslciph: '',                               status: 'INACTIVE' },
-  'SYSTEM.ADMIN.SVRCONN':{ chltype: 'SVRCONN', mcauser: 'MQADMIN',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', status: 'INACTIVE' },
-  'APP1.SVRCONN':        { chltype: 'SVRCONN', mcauser: 'APPMQUSR',  sslciph: '',                               status: 'RUNNING'  },
-  'TO.MQT1':             { chltype: 'SDR',     mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
-  'TO.MQP1':             { chltype: 'RCVR',    mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
-  'CLUSSDR.MQP1':        { chltype: 'CLUSSDR', mcauser: '',          sslciph: '',                               status: 'RUNNING'  },
-  'HARDENED.SVRCONN':    { chltype: 'SVRCONN', mcauser: 'SVCUSER',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', status: 'INACTIVE' },
+  'SYSTEM.DEF.SVRCONN':  { chltype: 'SVRCONN', mcauser: '',          sslciph: '',                               compmsg: 'NONE',     status: 'INACTIVE' },
+  'SYSTEM.ADMIN.SVRCONN':{ chltype: 'SVRCONN', mcauser: 'MQADMIN',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', compmsg: 'NONE',     status: 'INACTIVE' },
+  'APP1.SVRCONN':        { chltype: 'SVRCONN', mcauser: 'APPMQUSR',  sslciph: '',                               compmsg: 'NONE',     status: 'RUNNING'  },
+  'TO.MQT1':             { chltype: 'SDR',     mcauser: '',          sslciph: '',                               compmsg: 'ZLIBHIGH', status: 'RUNNING'  },
+  'TO.MQP1':             { chltype: 'RCVR',    mcauser: '',          sslciph: '',                               compmsg: 'ZLIBHIGH', status: 'RUNNING'  },
+  'CLUSSDR.MQP1':        { chltype: 'CLUSSDR', mcauser: '',          sslciph: '',                               compmsg: 'NONE',     status: 'RUNNING'  },
+  'HARDENED.SVRCONN':    { chltype: 'SVRCONN', mcauser: 'SVCUSER',   sslciph: 'TLS_RSA_WITH_AES_256_CBC_SHA384', compmsg: 'NONE',     status: 'INACTIVE' },
 };
 
 // Present == a CHLAUTH record exists for that channel. SYSTEM.DEF.SVRCONN
@@ -1731,7 +1740,7 @@ function tryMqDisplayChannel(cmd) {
   for (const name of names) {
     const c = MQ_CHANNELS[name];
     lines.push(`   CHANNEL(${name})`);
-    lines.push(`      CHLTYPE(${c.chltype})  MCAUSER(${c.mcauser})  SSLCIPH(${c.sslciph})`);
+    lines.push(`      CHLTYPE(${c.chltype})  MCAUSER(${c.mcauser})  SSLCIPH(${c.sslciph})  COMPMSG(${c.compmsg})`);
   }
   lines.push(`CSQ9023I ${cpf} CSQMDRTC DISPLAY CHANNEL NORMAL COMPLETION`);
   return lines.join('\n');

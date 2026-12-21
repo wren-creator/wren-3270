@@ -1,5 +1,6 @@
 import { state } from './state.js';
 import { saveAs, exportFindingsJson } from './utils.js';
+import { _parseMqChannels, _parseMqChlauthChannels, _mqPatchCurrencyNote } from './mq-parse.js';
 
 // ── MQ security tools (new -- no prior tool existed) ───────────────────────
 // Six tools against the mock MQ subsystem added to mock-lpar.js, modeled
@@ -91,7 +92,7 @@ const RISK_C = { CRITICAL: '#e06060', HIGH: '#e0a060', MEDIUM: '#cccc60', OK: '#
 const _DEFAULT_CPFS = 'MQP1\nMQT1\nMQ01\nMQ02';
 
 let _mqScanRunning = false;
-let _mqScanResults = [];  // { cpf, status, secsw, ts }
+let _mqScanResults = [];  // { cpf, status, secsw, cmdlevel, patch, ts }
 
 export function mqLoadDefaults() {
   const el = document.getElementById('mqWordlist');
@@ -129,9 +130,11 @@ export async function startMqScan() {
       _pressEnter();
       const txt = await _collectTsoOutput(6000);
 
-      let status = 'ERROR', secsw = null;
+      let status = 'ERROR', secsw = null, cmdlevel = null, patch = null;
       if (/QMNAME\(/.test(txt)) {
         status = 'ACCESSIBLE';
+        const lM = txt.match(/CMDLEVEL\(([\d.]+)\)/i);
+        if (lM) { cmdlevel = lM[1]; patch = _mqPatchCurrencyNote(cmdlevel); }
         try {
           _fillInput(`/${cpf} DISPLAY SECURITY`);
           await new Promise(r => setTimeout(r, 120));
@@ -144,11 +147,11 @@ export async function startMqScan() {
         status = 'NOT_FOUND';
       }
 
-      _mqScanResults.push({ cpf, status, secsw, ts: new Date().toISOString() });
+      _mqScanResults.push({ cpf, status, secsw, cmdlevel, patch, ts: new Date().toISOString() });
       _renderMqScanResults();
       if (i < cpfs.length - 1) await new Promise(r => setTimeout(r, 400));
     } catch (err) {
-      _mqScanResults.push({ cpf, status: 'ERR', secsw: null, ts: new Date().toISOString() });
+      _mqScanResults.push({ cpf, status: 'ERR', secsw: null, cmdlevel: null, patch: null, ts: new Date().toISOString() });
       _renderMqScanResults();
       _mqScanStatus('Error: ' + err.message);
       break;
@@ -182,10 +185,15 @@ function _renderMqScanResults() {
           ? `<span style="color:#e06060;font-weight:700">SECSW=OFF</span>`
           : `<span style="color:#3a9a6a">SECSW=${esc(r.secsw)}</span>`)
       : '—';
-    return `<div style="display:flex;align-items:baseline;gap:6px;padding:2px 0;border-bottom:1px solid #111;font-size:9px;font-family:'IBM Plex Mono',monospace">` +
+    const patchCell = r.patch
+      ? `<span style="color:${RISK_C[r.patch.risk] || '#aaa'}">CMDLEVEL(${esc(r.cmdlevel)})</span>`
+      : '';
+    const patchNote = r.patch ? `<div style="color:#888;padding-left:66px">${esc(r.patch.note)}</div>` : '';
+    return `<div style="padding:2px 0;border-bottom:1px solid #111;font-size:9px;font-family:'IBM Plex Mono',monospace">` +
+      `<div style="display:flex;align-items:baseline;gap:6px">` +
       `<span style="color:${C[r.status] || '#777'};min-width:60px;font-weight:700">${esc(r.status)}</span>` +
       `<span style="color:#8acce8;min-width:56px">${esc(r.cpf)}</span>` +
-      `<span>${secswCell}</span></div>`;
+      `<span>${secswCell}</span><span>${patchCell}</span></div>${patchNote}</div>`;
   }).join('');
 }
 
@@ -201,30 +209,6 @@ let _chlauthResults = [];  // { channel, chltype, mcauser, hasChlauth, risk, det
 function _mqChlauthStatus(msg) {
   const el = document.getElementById('mqChlauthStatus');
   if (el) el.textContent = msg;
-}
-
-function _parseMqChannels(txt) {
-  const channels = [];
-  const lines = txt.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/CHANNEL\(([\w$#@.]+)\)/);
-    if (!m) continue;
-    const next = lines[i + 1] || '';
-    const tM = next.match(/CHLTYPE\((\w+)\)/);
-    const uM = next.match(/MCAUSER\(([^)]*)\)/);
-    const sM = next.match(/SSLCIPH\(([^)]*)\)/);
-    channels.push({ channel: m[1], chltype: tM ? tM[1] : '', mcauser: uM ? uM[1] : '', sslciph: sM ? sM[1] : '' });
-  }
-  return channels;
-}
-
-function _parseMqChlauthChannels(txt) {
-  const names = new Set();
-  for (const line of txt.split('\n')) {
-    const m = line.match(/CHANNEL\(([\w$#@.]+)\)/);
-    if (m) names.add(m[1]);
-  }
-  return names;
 }
 
 export async function startMqChlauthAudit() {
@@ -427,10 +411,19 @@ function _renderMqAuthResults() {
 // ── Tool 4: Channel TLS/Cipher Exposure Audit ──────────────────────────────
 // "/cpf DISPLAY CHANNEL(*)" — flags a blank SSLCIPH, hardest on channel
 // types that cross an LPAR or network boundary (sender/receiver, cluster).
+// Added 2026-12-21: also flags COMPMSG (message compression, a real,
+// documented channel attribute) enabled alongside a blank cipher as its
+// own CRITICAL case — decompressing unauthenticated, unencrypted channel
+// data is exactly the surface class two pre-auth MQ RCEs published this
+// year targeted (CVE-2026-10747, CVE-2026-10027 — both IBM bulletins list
+// only Multiplatform editions as affected; z/OS applicability was not
+// confirmed either way via public search). This doesn't claim a specific
+// queue manager IS vulnerable to either CVE — only that compression plus
+// no TLS is worth confirming against this site's actual patch level.
 const _CROSS_BOUNDARY_TYPES = new Set(['SDR', 'RCVR', 'CLUSSDR', 'CLUSRCVR']);
 
 let _tlsRunning = false;
-let _tlsResults = [];  // { channel, chltype, sslciph, risk, detail, ts }
+let _tlsResults = [];  // { channel, chltype, sslciph, compmsg, risk, detail, ts }
 
 function _mqTlsStatus(msg) {
   const el = document.getElementById('mqTlsStatus');
@@ -460,18 +453,23 @@ export async function startMqTlsAudit() {
 
     for (const c of channels) {
       const crossesBoundary = _CROSS_BOUNDARY_TYPES.has(c.chltype);
+      const compressed = !!(c.compmsg && c.compmsg !== 'NONE');
       let risk, detail;
       if (!c.sslciph && crossesBoundary) {
         risk = 'CRITICAL';
         detail = `${c.chltype} channel crosses a queue-manager/network boundary with no TLS cipher negotiated — traffic on the wire is in the clear`;
+        if (compressed) detail += `, and COMPMSG(${c.compmsg}) is enabled — confirm this queue manager's patch level (see Tool 1)`;
+      } else if (!c.sslciph && compressed) {
+        risk = 'CRITICAL';
+        detail = `No TLS cipher negotiated, and COMPMSG(${c.compmsg}) is enabled — decompressing unauthenticated, unencrypted channel data is the surface class recent pre-auth MQ RCEs have targeted; confirm this queue manager's patch level (see Tool 1)`;
       } else if (!c.sslciph) {
         risk = 'HIGH';
         detail = `${c.chltype} channel has no TLS cipher negotiated`;
       } else {
         risk = 'OK';
-        detail = `SSLCIPH(${c.sslciph})`;
+        detail = compressed ? `SSLCIPH(${c.sslciph}), COMPMSG(${c.compmsg})` : `SSLCIPH(${c.sslciph})`;
       }
-      _tlsResults.push({ channel: c.channel, chltype: c.chltype, sslciph: c.sslciph, risk, detail, ts });
+      _tlsResults.push({ channel: c.channel, chltype: c.chltype, sslciph: c.sslciph, compmsg: c.compmsg, risk, detail, ts });
     }
     _renderTlsResults();
     const crit = _tlsResults.filter(r => r.risk === 'CRITICAL').length;
@@ -684,7 +682,9 @@ function _renderTapResult() {
 function _buildMqRows() {
   const rows = [['tool', 'key', 'status', 'detail', 'timestamp']];
   for (const r of _mqScanResults)
-    rows.push(['subsystem-scan', r.cpf, r.status, r.secsw ? `SECSW=${r.secsw}` : '', r.ts]);
+    rows.push(['subsystem-scan', r.cpf, r.status,
+      [r.secsw && `SECSW=${r.secsw}`, r.patch && `CMDLEVEL=${r.cmdlevel} (${r.patch.risk}): ${r.patch.note}`].filter(Boolean).join(' | '),
+      r.ts]);
   for (const r of _chlauthResults)
     rows.push(['chlauth-audit', r.channel, r.risk, r.detail, r.ts]);
   for (const r of _mqAuthResults)

@@ -34,6 +34,16 @@ test('tryMqDisplayChannel: the hardened contrast channel carries a real MCAUSER 
   const r = lpar.tryMqDisplayChannel('/MQP1 DISPLAY CHANNEL(HARDENED.SVRCONN)');
   assert.match(r, /MCAUSER\(SVCUSER\)/);
   assert.match(r, /SSLCIPH\(TLS_RSA_WITH_AES_256_CBC_SHA384\)/);
+  assert.match(r, /COMPMSG\(NONE\)/);
+});
+
+test('tryMqDisplayChannel: the cross-LPAR sender/receiver pair has compression enabled and no TLS', () => {
+  const sdr = lpar.tryMqDisplayChannel('/MQP1 DISPLAY CHANNEL(TO.MQT1)');
+  assert.match(sdr, /SSLCIPH\(\)/);
+  assert.match(sdr, /COMPMSG\(ZLIBHIGH\)/);
+  const rcvr = lpar.tryMqDisplayChannel('/MQT1 DISPLAY CHANNEL(TO.MQP1)');
+  assert.match(rcvr, /SSLCIPH\(\)/);
+  assert.match(rcvr, /COMPMSG\(ZLIBHIGH\)/);
 });
 
 test('tryMqDisplayChannel: a wildcard pattern with no match reports the real-shaped "not found" message', () => {

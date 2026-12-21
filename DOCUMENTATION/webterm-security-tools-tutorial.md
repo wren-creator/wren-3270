@@ -3320,6 +3320,15 @@ No MQ support existed anywhere in this mock fleet before this wave — the only 
 
 **Default wordlist:** `MQP1`, `MQT1`, `MQ01`, `MQ02`. Click **Load defaults** to populate.
 
+**Patch Currency Check, added 2026-12-21:** on an accessible queue manager, the scanner also reads `CMDLEVEL(...)` straight out of the `DISPLAY QMGR` response and shows it next to the result — same spirit as the DB2 Subsystem Scanner's own version fingerprinting (extract the version, let the reader cross-reference it, never a hardcoded vulnerable/not-vulnerable verdict). A `9.1`/`9.2`/`9.3`/`9.4`/`10.0` CMDLEVEL track gets a MEDIUM note naming two pre-auth RCEs IBM published this year:
+
+| CVE | CVSS | What it is |
+|---|---|---|
+| CVE-2026-10747 | 10.0 | Heap buffer overflow in the queue manager's protocol message processing, triggered *before authentication*, reachable at the listener port. No workaround — patch only. |
+| CVE-2026-10027 | 8.1 | Heap out-of-bounds write in the queue manager's message-decompression handling, triggered by malformed compressed data on a channel with compression (`COMPMSG`) enabled. |
+
+Both bulletins list only Multiplatform editions (Windows/AIX/Linux/Solaris/IBM i) as affected — **z/OS applicability was not confirmed either way** via public search, no z/OS APAR naming either CVE turned up. And `CMDLEVEL` alone can't show PTF-level patching the way a Multiplatform fix-pack number (`9.4.0.26`, `10.0.0.5`, …) can — z/OS patches via APARs/PTFs, not a version-string bump. So this note is a prompt ("go check this site's real MQ maintenance history"), never a confirmed verdict, and the mock's own seeded `CMDLEVEL(9.3.0)` triggering it is not a claim that the mock itself is vulnerable to either CVE.
+
 **Practical use:** Navigate to TSO READY, load defaults (or add site-specific prefixes), click **▶ START**. Use any ACCESSIBLE prefix as the input to Tools 2, 4 and 5 below.
 
 ---
@@ -3370,10 +3379,11 @@ No MQ support existed anywhere in this mock fleet before this wave — the only 
 | Finding | Risk | Why |
 |---|---|---|
 | `SDR`/`RCVR`/`CLUSSDR`/`CLUSRCVR` channel with a blank `SSLCIPH` | CRITICAL | This channel type crosses a queue-manager/network boundary with no TLS — traffic on the wire is in the clear |
+| Any channel with a blank `SSLCIPH` **and** `COMPMSG` (compression) enabled | CRITICAL | Decompressing unauthenticated, unencrypted channel data is the surface class CVE-2026-10027 targeted — see Tool 1's Patch Currency Check |
 | Any other channel with a blank `SSLCIPH` | HIGH | — |
 | A cipher is set | OK | — |
 
-**Against the mock:** `TO.MQT1`/`TO.MQP1` (the cross-LPAR sender/receiver pair) and `CLUSSDR.MQP1` are the deliberate CRITICAL rows — the exact pair Tool 6 below taps at the wire level. `SYSTEM.DEF.SVRCONN` and `APP1.SVRCONN` are HIGH. `SYSTEM.ADMIN.SVRCONN` and `HARDENED.SVRCONN` carry a real cipher.
+**Against the mock:** `TO.MQT1`/`TO.MQP1` (the cross-LPAR sender/receiver pair) and `CLUSSDR.MQP1` are the deliberate CRITICAL rows — the exact pair Tool 6 below taps at the wire level. `TO.MQT1`/`TO.MQP1` also carry `COMPMSG(ZLIBHIGH)` (added 2026-12-21, modeling the common real reason a site turns compression on — throughput over a cross-LPAR link), so they trip both CRITICAL conditions at once. `SYSTEM.DEF.SVRCONN` and `APP1.SVRCONN` are HIGH, no compression. `SYSTEM.ADMIN.SVRCONN` and `HARDENED.SVRCONN` carry a real cipher.
 
 **Practical use:** Enter a command prefix, click **▶ RUN AUDIT**.
 
