@@ -22,6 +22,8 @@ public/demo-*.html
 
 # ── Editor / IDE ──────────────────────────────────────────────────
 .vscode/
+!vscode-extension/.vscode/
+!vscode-extension/.vscode/*.json
 .idea/
 *.swp
 *.swo

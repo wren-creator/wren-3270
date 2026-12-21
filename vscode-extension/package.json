@@ -1,0 +1,58 @@
+{
+  "name": "wren-3270-vscode",
+  "displayName": "Wren/3270 Bridge",
+  "description": "Open the Wren/3270 terminal client in a VS Code panel and run macro files from the command palette, for diagnostics and macro building next to your code.",
+  "version": "0.1.0",
+  "publisher": "britleyhoff",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "wren3270.openTerminal",
+        "title": "Wren/3270: Open Terminal View",
+        "category": "Wren/3270"
+      },
+      {
+        "command": "wren3270.reconnect",
+        "title": "Wren/3270: Reconnect Terminal View",
+        "category": "Wren/3270"
+      },
+      {
+        "command": "wren3270.openSessionViewer",
+        "title": "Wren/3270: Open Session Viewer",
+        "category": "Wren/3270"
+      },
+      {
+        "command": "wren3270.openProxyViewer",
+        "title": "Wren/3270: Open Proxy Viewer",
+        "category": "Wren/3270"
+      },
+      {
+        "command": "wren3270.runMacroFile",
+        "title": "Wren/3270: Run Open Macro File",
+        "category": "Wren/3270"
+      }
+    ],
+    "configuration": {
+      "title": "Wren/3270",
+      "properties": {
+        "wren3270.bridgeUrl": {
+          "type": "string",
+          "default": "http://localhost:8081",
+          "description": "Base URL of the running Wren/3270 bridge server (the same one that serves tn3270-client.html)."
+        },
+        "wren3270.macroRunApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Value of MACRO_RUN_API_KEY set on the bridge server. Required to run a macro file from the command palette; leave blank to disable that command."
+        }
+      }
+    }
+  }
+}

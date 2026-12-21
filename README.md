@@ -358,6 +358,21 @@ of engagement, and the security note are in `DOCUMENTATION/webterm-mcp.md`.
 
 ---
 
+## VS Code Extension (terminal and macro building inside the editor)
+
+`vscode-extension/` opens the bridge's own terminal client in a VS Code panel
+and adds commands to run a macro file, open the Session Viewer, and open the
+Proxy Viewer, straight from the command palette, instead of a browser tab
+next to the editor. Press `F5` from that folder to try it, or run
+`./vscode-extension/run-dev-host.sh` for an isolated dev-host window. Full
+details, setup, and commands are in `vscode-extension/README.md`.
+
+The idea of bringing a piece of the client into VS Code itself came from
+**Scott Piersall's [Iron3270](https://iron3270.scottpiersall.com)**. Credit
+to him for that approach.
+
+---
+
 ## Connecting to GIBSON
 
 If you are using [GIBSON](https://github.com/wren-creator/GIBSON) as your TN3270 target, both repos share a Docker network (`gibson-net`) so the bridge reaches GIBSON directly by container name — no IP address needed. This works on Linux, Windows, and macOS.
