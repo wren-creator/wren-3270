@@ -24,6 +24,7 @@ import * as telnetHosts from '../routes/telnet-hosts.js';
 import * as ibmiRecon from '../routes/ibmi-recon.js';
 import * as scopeRt    from '../routes/scope.js';
 import * as smapiAudit from '../routes/smapi-audit.js';
+import * as mqTraffic  from '../routes/mq-traffic.js';
 
 const PUBLIC_DIR = path.join(getAppRoot(), 'public');
 
@@ -38,7 +39,7 @@ const MIME = {
   '.woff2':'font/woff2',
 };
 
-const ROUTES = [traffic, logs, profiles, sshHosts, ftpHosts, telnetHosts, macros, macroRun, recording, security, negotiate, wire, esm, probeWl, sessionsRt, poolLimits, sshAudit, httpAdminAudit, ftpAudit, ibmiRecon, scopeRt, smapiAudit];
+const ROUTES = [traffic, logs, profiles, sshHosts, ftpHosts, telnetHosts, macros, macroRun, recording, security, negotiate, wire, esm, probeWl, sessionsRt, poolLimits, sshAudit, httpAdminAudit, ftpAudit, ibmiRecon, scopeRt, smapiAudit, mqTraffic];
 
 export function createRequestHandler({ config, logger, sessions }) {
   const ctx = { config, logger, sessions };
