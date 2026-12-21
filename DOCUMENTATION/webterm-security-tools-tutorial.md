@@ -1612,13 +1612,19 @@ When a started task launches, JES2/JES3 looks up the STC name in the RACF STARTE
 | Risk | Meaning |
 |---|---|
 | CRITICAL | Profile found with PRIVILEGED attribute — STC bypasses all RACF access checks |
-| HIGH | `ICH10006I` — no STARTED profile — STC runs as default user, no RACF accountability |
+| HIGH | `ICH13003I` — no STARTED profile — STC runs as default user, no RACF accountability |
 | MEDIUM | Profile found but USER field could not be parsed |
 | OK | Profile found with named USER and GROUP |
+
+> **Corrected 2026-12-21:** this used to check for `ICH10006I` as the "no profile" message. IBM's RACF command-message docs confirm `ICH10006I` is actually an unrelated RDEFINE message (a SETROPTS REFRESH reminder), not a "profile not found" signal at all — so the HIGH branch could never fire against a real system. RLIST's real generic "profile not found" message is `ICH13003I` (the same one DB2's own `RLIST` tools in this fleet already use). Found and fixed while building the mock's first `RLIST STARTED` coverage (below) — before this, running the scanner against the mock always fell through to the MEDIUM "unable to determine user" case, never a real per-STC result.
 
 ### Default STC wordlist
 
 `JES2`, `JES3`, `VTAM`, `RACF`, `SMF`, `TCPIP`, `FTPD`, `SYSLOG`, `CATALOG`, `DFHSM`, `DFRMM`, `PCAUTH`, `RASP`, `CONSOLE`, `OPER`, `MASTER`
+
+### Mock coverage
+
+Against the mock z/OS LPAR (`mock-lpar.js`'s `STARTED_PROFILES` table, added 2026-12-21): `JES2`, `JES3`, `VTAM`, `SMF`, `TCPIP`, `CATALOG`, `PCAUTH` and `MASTER` are profiled OK; `RACF` is deliberately `PRIVILEGED(YES)` to demonstrate the CRITICAL case; `DFHSM`, `DFRMM`, `RASP`, `CONSOLE` and `OPER` are profiled but not TRUSTED; `FTPD` and `SYSLOG` are left with no profile at all to demonstrate the HIGH case. The DB2 address-space STCs for both mock subsystems (`DSN8MSTR`/`DBM1`/`DIST`/`IRLM`, `DB2PMSTR`/`DBM1`/`DIST`/`IRLM`) are profiled too — this is also what closes the "STC Profile Scanner always reports placeholder results against DB2 address spaces" gap noted in the DB2 tools' own coverage history. The exact column layout of a real `RLIST STARTED` transcript's STDATA segment is this mock's own stand-in, not independently confirmed against a live system.
 
 ### Import from SDSF scan
 
@@ -3291,6 +3297,115 @@ Start the mock IBM i with `node mock-lpar/mock-as400.js`, which now serves the m
 ### Where the mock stops
 
 The mock agrees with bytes captured from a live IBM i 7.5: the mapper reply (`2B` plus a 4 byte port) and the sign-on reply (`F003`, return code, and code points `1101`, `1102`, `1103`, `1119`, `111F`). The sign-on screen read was checked by replaying a record captured from the same live host through this tool's own 5250 parser. It is still one release, and one site's customized sign-on screen (it renames the stock labels, which the parser allows for). Other releases may send other code points, and password levels above 3 print as a bare number until their meaning is checked. The remote command server being registered says it exists, not that it is reachable: check that from the network.
+
+---
+
+## Part 53 — MQ Security Tools
+
+No MQ support existed anywhere in this mock fleet before this wave — the only "MQ" hit anywhere in `mock-lpar.js` was an unrelated string match (`EZAFTPMQ`, a DB2 FTP exit name). This wave added a dedicated **MQ TOOLS** section to the Security panel: six tools against IBM MQ for z/OS, modeled directly on the DB2 tools' own architecture (Part 22). All six operate from a TSO READY prompt (five of them) or as a standalone HTTP probe (the sixth) and require no MQ client install — they issue real MQSC console commands (`/cpf DISPLAY ...`) and RACF commands through the live terminal session, the same way an operator or auditor would type them.
+
+### Architecture note
+
+`mq.js` duplicates the same `type`/`fillField`/`key` WebSocket screen-wait machinery every other tool file in this fleet keeps its own copy of (`db2.js`, `recon.js`, `sdsf.js`, …) — `mqOnScreen()` is called alongside `db2OnScreen()` and the rest in the screen-dispatch path (`profiles.js`). MQSC command syntax takes the real, documented `/cpf command` form — `cpf` is the queue manager's command prefix (IBM MQ for z/OS docs, "Sources from which you can issue MQSC commands on z/OS"); the mock's two queue managers, `MQP1` and `MQT1`, are also their own command prefix.
+
+**What's real vs. a mock stand-in:** MQSC command syntax, the `DISPLAY` attribute names (`CHLAUTH`, `MCAUSER`, `SSLCIPH`, `USAGE`, `GET`/`PUT`) and what they mean are documented (IBM MQ's "Securing IBM MQ" docs, the MQSC Command Reference, Channel Authentication Records pages). The exact literal message-ID/column layout of each mock `DISPLAY` response is this mock's own stand-in (styled on the existing DB2 `CSQ`-prefixed messages for visual consistency), not confirmed against a real MQ-for-z/OS transcript.
+
+---
+
+### Tool 1 — MQ Subsystem Scanner
+
+**Location:** Security panel → MQ TOOLS → SUBSYSTEM SCANNER
+
+**What it does:** Tries `/cpf DISPLAY QMGR` from TSO READY for each command prefix in the wordlist and classifies the response — `ACCESSIBLE` (a `QMNAME(...)` line came back) or `NOT_FOUND` (`CSQ9022E ... COMMAND PREFIX NOT RECOGNIZED`). On an accessible queue manager, follows up with `/cpf DISPLAY SECURITY` the same way the DB2 Subsystem Scanner follows a successful `DSN SYSTEM(ssid)` with `-DISPLAY DDF` — and flags `SECSW(OFF)` in red (the global security switch itself is off; every mock queue manager here reports `SECSW(ON)`, so seeing `OFF` anywhere is itself the finding).
+
+**Default wordlist:** `MQP1`, `MQT1`, `MQ01`, `MQ02`. Click **Load defaults** to populate.
+
+**Practical use:** Navigate to TSO READY, load defaults (or add site-specific prefixes), click **▶ START**. Use any ACCESSIBLE prefix as the input to Tools 2, 4 and 5 below.
+
+---
+
+### Tool 2 — Channel Authentication (CHLAUTH) Audit
+
+**Location:** Security panel → MQ TOOLS → CHANNEL AUTHENTICATION (CHLAUTH) AUDIT
+
+**What it does:** Issues `/cpf DISPLAY CHANNEL(*)` then `/cpf DISPLAY CHLAUTH(*)` and cross-references the two: every channel MQSC reports, against which ones actually carry a CHLAUTH record.
+
+| Finding | Risk | Why |
+|---|---|---|
+| A `SYSTEM.DEF.*`/`SYSTEM.AUTO.*` channel with no CHLAUTH record at all | CRITICAL | On a real queue manager these ship blocked by default — something removed that protection |
+| A channel with a blank `MCAUSER` and no CHLAUTH rule covering it | HIGH | Inbound connections run under the channel initiator's own (often highly privileged) authority |
+| A channel with no CHLAUTH record, but a real `MCAUSER` | MEDIUM | Document it; not automatically dangerous |
+| A channel with a CHLAUTH record | OK | — |
+
+**Against the mock:** `SYSTEM.DEF.SVRCONN` is the deliberate CRITICAL (enabled, blank `MCAUSER`, no CHLAUTH record). `APP1.SVRCONN` has a `BLOCKUSER` rule (OK on this axis — Tool 4 below still flags its missing TLS). `HARDENED.SVRCONN` is the contrast case: a real `MCAUSER` and a CHLAUTH `BLOCKUSER`/`ADDRESSMAP` pair.
+
+**Practical use:** Enter a command prefix (default `MQP1`), click **▶ RUN AUDIT**.
+
+---
+
+### Tool 3 — RACF-MQ Authority Scan
+
+**Location:** Security panel → MQ TOOLS → RACF-MQ AUTHORITY SCAN
+
+**What it does:** The MQ analog of the DB2 tools' RACF-DB2 Authority Scan and Permission Probe, merged into one pass. Issues `SEARCH CLASS(xxx)` for each of the three MQ RACF resource classes, then `RLIST xxx profile ALL` for every profile found, flagging `PUBLIC` or other overly broad access.
+
+| Class | Protects | Color |
+|---|---|---|
+| `MQADMIN` | Administrative commands | Amber |
+| `MQQUEUE` | Queue access | Blue |
+| `MQCONN` | Connection/subsystem access | Purple |
+
+**Against the mock:** `MQP1.SYSTEM.DEAD.LETTER.QUEUE`'s RACF profile grants `PUBLIC` `UPDATE` — the deliberate CRITICAL. `MQP1.APP1.**`, `MQP1.DISPLAY` and `MQP1.BATCH` carry named-ID or non-PUBLIC permits.
+
+**Practical use:** Navigate to TSO READY, click **▶ SCAN**. Any CRITICAL row (PUBLIC access) is a priority finding.
+
+---
+
+### Tool 4 — Channel TLS/Cipher Exposure Audit
+
+**Location:** Security panel → MQ TOOLS → CHANNEL TLS/CIPHER EXPOSURE AUDIT
+
+**What it does:** Issues `/cpf DISPLAY CHANNEL(*)` and checks every channel's `SSLCIPH` attribute, weighting the risk by channel type — a blank cipher is worst on the types that actually cross a queue-manager or network boundary.
+
+| Finding | Risk | Why |
+|---|---|---|
+| `SDR`/`RCVR`/`CLUSSDR`/`CLUSRCVR` channel with a blank `SSLCIPH` | CRITICAL | This channel type crosses a queue-manager/network boundary with no TLS — traffic on the wire is in the clear |
+| Any other channel with a blank `SSLCIPH` | HIGH | — |
+| A cipher is set | OK | — |
+
+**Against the mock:** `TO.MQT1`/`TO.MQP1` (the cross-LPAR sender/receiver pair) and `CLUSSDR.MQP1` are the deliberate CRITICAL rows — the exact pair Tool 6 below taps at the wire level. `SYSTEM.DEF.SVRCONN` and `APP1.SVRCONN` are HIGH. `SYSTEM.ADMIN.SVRCONN` and `HARDENED.SVRCONN` carry a real cipher.
+
+**Practical use:** Enter a command prefix, click **▶ RUN AUDIT**.
+
+---
+
+### Tool 5 — Default/System Queue Exposure Audit
+
+**Location:** Security panel → MQ TOOLS → DEFAULT/SYSTEM QUEUE EXPOSURE AUDIT
+
+**What it does:** Issues `/cpf DISPLAY QLOCAL(SYSTEM.*)` to enumerate `SYSTEM.*` queues, then `RLIST MQQUEUE cpf.queuename ALL` for each to check whether RACF protects it at all, and whether `PUBLIC` can reach it. Whatever a sender/receiver channel can't deliver routinely lands on the dead-letter queue — a queue nobody protected, or that `PUBLIC` can read, is a quiet way to catch messages that were never meant for you.
+
+| Finding | Risk | Why |
+|---|---|---|
+| No RACF `MQQUEUE` profile at all | HIGH | Default/implicit access rules apply, whatever those are at this installation |
+| `PUBLIC` holds non-NONE access on the profile | CRITICAL | Anything that lands on this queue, dead-letter traffic included, is PUBLIC-readable |
+| RACF profile present, no `PUBLIC` access | OK | — |
+
+**Against the mock:** `SYSTEM.DEAD.LETTER.QUEUE` is the deliberate CRITICAL. `SYSTEM.ADMIN.COMMAND.QUEUE` and `SYSTEM.CLUSTER.COMMAND.QUEUE` have no RACF profile seeded at all — HIGH, by design, to show that result too.
+
+**Practical use:** Enter a command prefix, click **▶ RUN AUDIT**.
+
+---
+
+### Tool 6 — Cross-LPAR Channel Traffic Tap
+
+**Location:** Security panel → MQ TOOLS → CROSS-LPAR CHANNEL TRAFFIC TAP
+
+**What it does:** Not a terminal-session tool — a plain HTTP probe (`POST /api/mq-traffic/start`, `features/mq-traffic-tap.js`), the same request/response shape as the SSH Access Audit (Part 36) and SMAPI Exposure Check. It opens a **real** TCP connection between the two mock queue managers' channel-listener ports on loopback (17414/17415 — stand-ins for MQ's real default listener port, 1414) and sends one short, deliberately plaintext line across it naming the channel, both queue managers, the target queue, and an `MCAUSER`-shaped string, then reads the receiver side's reply back.
+
+**What this is not:** a verified MQI/MCA protocol decode. IBM does not publicly document the raw TCP wire format of an MQ channel conversation the way it documents the 3270 datastream (GA23-0059) — there is nothing to build a verified byte-level decoder against, so this tool doesn't attempt one. What it gives you instead: a real capture, over a real socket, between two real local processes, scanned with two honest heuristics — printable-ASCII runs (4+ characters), and a check for a TLS record header (`0x16 0x03`, a real, checkable byte signature, not a guess). The runs it finds here are real because this mock's own payload puts them there in the clear; a genuine MQ channel's bytes beyond this mock are not claimed to look like this.
+
+**Practical use:** Click **▶ START EXCHANGE & CAPTURE**. Both directions report "no TLS record header observed — cleartext" against the mock, since neither side of this exchange negotiates TLS — pairs with Tool 4's finding on the same `TO.MQT1`/`TO.MQP1` channel pair from the MQSC side.
 
 ---
 

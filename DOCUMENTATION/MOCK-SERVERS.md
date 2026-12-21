@@ -127,11 +127,44 @@ Type a command at the `READY` line and press **Enter**.
 | `PROFILE` | TSO profile settings |
 | `D NET,ID=applid` | VTAM operator display command — `IST075I`/`IST486I` if the APPLID exists (ACTIV/INACT), `IST663I` if it doesn't |
 | `GDDM` | GDDM graphics demo — see below |
+| `/cpf DISPLAY ...` | MQSC console command — see "MQ (IBM MQ for z/OS) Security Commands" below |
+| `RLIST STARTED stcname.* ALL` | RACF STARTED-class profile detail (closes the STC Profile Scanner's mock-coverage gap) — `ICH13003I ... NOT FOUND` if unprofiled |
 | *(anything else)* | `IKJ56500I COMMAND ... NOT FOUND` |
 
 | Key | Action |
 |-----|--------|
 | **PF3** | Logoff / disconnect |
+
+---
+
+#### MQ (IBM MQ for z/OS) Security Commands
+
+Not a separate mock daemon or port — IBM MQ for z/OS commands ride through this same TSO READY prompt, the way a real operator would type them from a console or SDSF. Added for the MQ security tool suite (`public/js/mq.js`); no prior MQ support existed in this mock fleet at all.
+
+MQSC command syntax takes the real, documented `/cpf command` form, where `cpf` is the queue manager's command prefix (IBM MQ for z/OS docs, "Sources from which you can issue MQSC commands on z/OS"). The two mock queue managers are `MQP1` and `MQT1` — both also work as their own command prefix.
+
+| Command | Result |
+|---------|--------|
+| `/MQP1 DISPLAY QMGR` | Queue manager platform/level, or `CSQ9022E ... COMMAND PREFIX NOT RECOGNIZED` for an unknown prefix |
+| `/MQP1 DISPLAY SECURITY` | Global security switch (`SECSW`) and `CONNAUTH` |
+| `/MQP1 DISPLAY CHANNEL(pattern)` | Channel attributes — `CHLTYPE`, `MCAUSER`, `SSLCIPH` (`*` or a `prefix.*` wildcard both work) |
+| `/MQP1 DISPLAY CHSTATUS(pattern)` | Channel running/inactive status |
+| `/MQP1 DISPLAY CHLAUTH(pattern)` | Channel authentication (CHLAUTH) records for matching channels |
+| `/MQP1 DISPLAY QLOCAL(pattern)` | Local queue attributes — `USAGE`, `GET`, `PUT` |
+| `SEARCH CLASS(MQADMIN\|MQQUEUE\|MQCONN)` | RACF profiles in an MQ general-resource class (same mechanic DB2's `SEARCH CLASS` already uses) |
+| `RLIST MQADMIN\|MQQUEUE\|MQCONN profile ALL` | Permit list for one MQ RACF profile — `PUBLIC` access is the finding every MQ security tool is built to catch |
+
+**Seeded weak posture** (deliberately a mix, not all-bad — same discipline as the AS/400 mock's shipped-profile set):
+
+- `SYSTEM.DEF.SVRCONN` is enabled with a blank `MCAUSER` and **no CHLAUTH record at all**. On a real queue manager this channel ships blocked by default; modeling it as present and unblocked teaches "someone removed the out-of-the-box protection," not an invented flaw.
+- `APP1.SVRCONN` has a CHLAUTH `BLOCKUSER` rule but still negotiates no TLS.
+- `TO.MQT1` (sender, on MQP1) and `TO.MQP1` (receiver, on MQT1) — the cross-LPAR pair the Cross-LPAR Channel Traffic Tap (below) exercises — carry no TLS cipher either.
+- The RACF profile for `SYSTEM.DEAD.LETTER.QUEUE` grants `PUBLIC` `UPDATE`.
+- `HARDENED.SVRCONN` is the contrast case: a real `MCAUSER`, a CHLAUTH `BLOCKUSER` rule, and a TLS cipher all present.
+
+**Caveat:** MQSC command syntax and the `DISPLAY` attribute names above are real and documented (IBM MQ's "Securing IBM MQ" docs, the MQSC Command Reference, Channel Authentication Records pages). The exact literal message-ID/column layout of each `DISPLAY` response is this mock's own stand-in — styled on this file's existing DB2 `CSQ`-prefixed messages for visual consistency, not copied from a real MQ-for-z/OS transcript — and is not independently confirmed against a live system.
+
+**Cross-LPAR Channel Traffic Tap:** `POST /api/mq-traffic/start` (and `GET /api/mq-traffic` to re-read the last result) opens a *real* TCP connection between two mock queue-manager-side listeners on loopback (`features/mq-traffic-tap.js`, ports 17414/17415 — stand-ins for MQ's real default listener port, 1414) and carries one short, deliberately plaintext line across it naming the channel, both queue managers, the target queue, and an `MCAUSER`-shaped string. It is **not** a verified MQI/MCA protocol decode — IBM does not publicly document that wire format the way it documents the 3270 datastream, so there is nothing to build a byte-level decoder against. What it gives the security tools (`public/js/mq.js` Tool 6) is a real capture, over a real socket, to run a passive heuristic against: printable-ASCII runs, and a check for a TLS record header (`0x16 0x03`, a real checkable signature).
 
 ---
 
