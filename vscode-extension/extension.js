@@ -29,11 +29,15 @@ function openTerminal() {
   return showTerminal(false);
 }
 
-// The in-page "⇄ Session Viewer" / "≡ Proxy Viewer" buttons call
-// window.open(...), a real popup window — Simple Browser can't spawn
-// those, so the click does nothing when the client is embedded. Each is
-// just a server route though, so open it directly as its own Simple
-// Browser panel instead of depending on the in-page popup working.
+// The in-page "⇄ Session Viewer" / "≡ Proxy Viewer" / "🔌 Wire Inspector"
+// buttons call window.open(...), a real popup window — Simple Browser
+// can't spawn those, so the click does nothing when the client is
+// embedded. Each is just a server route though, so open it directly as
+// its own Simple Browser panel instead of depending on the in-page popup
+// working. Wire Inspector's own **replay** button still won't work from
+// here — it needs a live window.opener link back to the session tab,
+// which a standalone panel doesn't have — but viewing captured traffic
+// works fine.
 async function openBridgeRoute(route, label) {
   const { bridgeUrl } = getConfig();
   const url = `${bridgeUrl}${route}`;
@@ -61,6 +65,10 @@ function openSessionViewer() {
 
 function openProxyViewer() {
   return openBridgeRoute('/logs', 'Proxy Viewer');
+}
+
+function openWireInspector() {
+  return openBridgeRoute('/wire', 'Wire Inspector');
 }
 
 function reconnect() {
@@ -171,6 +179,7 @@ function activate(context) {
     vscode.commands.registerCommand('wren3270.reconnect', reconnect),
     vscode.commands.registerCommand('wren3270.openSessionViewer', openSessionViewer),
     vscode.commands.registerCommand('wren3270.openProxyViewer', openProxyViewer),
+    vscode.commands.registerCommand('wren3270.openWireInspector', openWireInspector),
     vscode.commands.registerCommand('wren3270.runMacroFile', runMacroFile)
   );
 

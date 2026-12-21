@@ -61,20 +61,27 @@ to him for that approach.
 | `Wren/3270: Reconnect Terminal View` | Reloads the panel (fresh WebSocket session). |
 | `Wren/3270: Open Session Viewer` | Opens `/traffic` in its own panel. |
 | `Wren/3270: Open Proxy Viewer` | Opens `/logs` in its own panel. |
+| `Wren/3270: Open Wire Inspector` | Opens `/wire` in its own panel (viewing only, see note below on replay). |
 | `Wren/3270: Run Open Macro File` | Runs the active editor's macro JSON against an LPAR profile you pick, via `/api/macro-run`. |
 
 ### A note on the in-page popup tools
 
 Session Viewer, Proxy Viewer (Logs Viewer), and Wire Inspector are
 implemented client-side with `window.open(...)`, a real popup window. VS
-Code's Simple Browser can't spawn those, so clicking "⇄ Session Viewer" or
-"≡ Proxy Viewer" inside the embedded panel does nothing visible.
-`Wren/3270: Open Session Viewer` and `Wren/3270: Open Proxy Viewer`
-sidestep that by opening the `/traffic` and `/logs` routes directly as
-their own panels. Wire Inspector (`/wire`) could get the same treatment,
-but its **replay** button genuinely needs a live `window.opener` link back
-to the session tab, so a standalone panel wouldn't give you that feature
-anyway — use the browser tab for that one.
+Code's Simple Browser can't spawn those, so clicking "⇄ Session Viewer",
+"≡ Proxy Viewer", or "🔌 Wire Inspector" inside the embedded panel does
+nothing visible. `Wren/3270: Open Session Viewer`,
+`Wren/3270: Open Proxy Viewer`, and `Wren/3270: Open Wire Inspector`
+sidestep that by opening the `/traffic`, `/logs`, and `/wire` routes
+directly as their own panels.
+
+Wire Inspector's **replay** button is the one exception: it genuinely
+needs a live `window.opener` link back to the session tab to resend a
+captured record over that session's actual WebSocket, and a standalone
+panel doesn't have that link, so replay silently won't do anything there
+either. Viewing captured traffic works fine; use the browser tab (not the
+VS Code panel) when you need to replay a record. See the roadmap for the
+idea of fixing this properly.
 
 `Open Session Viewer` lands in its own column (to the right of the
 terminal view) by calling Simple Browser's internal `simpleBrowser.api.open`

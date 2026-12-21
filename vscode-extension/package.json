@@ -34,6 +34,11 @@
         "category": "Wren/3270"
       },
       {
+        "command": "wren3270.openWireInspector",
+        "title": "Wren/3270: Open Wire Inspector",
+        "category": "Wren/3270"
+      },
+      {
         "command": "wren3270.runMacroFile",
         "title": "Wren/3270: Run Open Macro File",
         "category": "Wren/3270"
