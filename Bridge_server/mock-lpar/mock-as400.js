@@ -2979,7 +2979,9 @@ function handleConnection(socket) {
       // convenience the IBM i walkthroughs rely on). With a password
       // present the mock enforces it so the RACF PROBE has a real target.
       const typedUser = fieldAt(runs, 7).toUpperCase();
-      const typedPass = fieldAt(runs, 8);
+      // QPWDLVL is 0 (see SYSVALS below), so like a real IBM i at that level
+      // the password is folded to uppercase too, not just the user ID.
+      const typedPass = fieldAt(runs, 8).toUpperCase();
 
       const accept = () => {
         user = typedUser;
@@ -3006,7 +3008,7 @@ function handleConnection(socket) {
           signonMessage = `CPF1118 - No password associated with user ${typedUser}.`;
         } else if (!(typedUser in CREDENTIALS)) {
           signonMessage = `CPF1120 - User ${typedUser} does not exist.`;
-        } else if (CREDENTIALS[typedUser] !== typedPass) {
+        } else if (CREDENTIALS[typedUser].toUpperCase() !== typedPass) {
           signonMessage = 'CPF1107 - Password not correct for user profile.';
         } else if (prf && prf.status === '*DISABLED') {
           signonMessage = `CPF1394 - User profile ${typedUser} cannot sign on.`;
