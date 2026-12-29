@@ -663,16 +663,22 @@ function screenISPF34(userid = 'DEMO', dsLevel = '') {
     { row:5,  col:0,  fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
     { row:5,  col:0,  text: ' ' },
     { row:5,  col:2,  fa: FA_PROTECTED, color: COL_TURQ },
+    // Row 5's name is "attached" to its own FA above, so it starts one
+    // column past the FA byte, at col3. Rows 6-14 have no FA of their own
+    // (they inherit this field's color/protection), so a plain SBA to col3
+    // puts their names there too -- SBA to col1 plus a one-space prefix
+    // used to land them one column short, at col2, misaligning the first
+    // dataset name from the rest of the list.
     { row:5,  col:2,  text: level + '.JCL.CNTL                       15   1   15   1 PO    FB       80 27920' },
-    { row:6,  col:1,  text: ' ' + level + '.REXX.EXEC                        5   1    5   1 PO    VB       80  6160' },
-    { row:7,  col:1,  text: ' ' + level + '.DATA.INPUT                      20   1   18   1 PS    FB       80 27920' },
-    { row:8,  col:1,  text: ' ' + level + '.DATA.OUTPUT                     20   1    0   0 PS    FB       80 27920' },
-    { row:9,  col:1,  text: ' ' + level + '.LOAD                            30   1   22   1 PO    U         0 32760' },
-    { row:10, col:1,  text: ' ' + level + '.PROCLIB                         10   1    8   1 PO    FB       80 27920' },
-    { row:11, col:1,  text: ' ' + level + '.CLIST                            5   1    4   1 PO    VB      255  6160' },
-    { row:12, col:1,  text: ' ' + level + '.PANELS                           5   1    5   1 PO    FB       80  6160' },
-    { row:13, col:1,  text: ' ' + level + '.MSGS                             5   1    5   1 PO    FB       80  6160' },
-    { row:14, col:1,  text: ' ' + level + '.WORK.DATA                       10   1    3   1 PS    FB       80 27920' },
+    { row:6,  col:3,  text: level + '.REXX.EXEC                        5   1    5   1 PO    VB       80  6160' },
+    { row:7,  col:3,  text: level + '.DATA.INPUT                      20   1   18   1 PS    FB       80 27920' },
+    { row:8,  col:3,  text: level + '.DATA.OUTPUT                     20   1    0   0 PS    FB       80 27920' },
+    { row:9,  col:3,  text: level + '.LOAD                            30   1   22   1 PO    U         0 32760' },
+    { row:10, col:3,  text: level + '.PROCLIB                         10   1    8   1 PO    FB       80 27920' },
+    { row:11, col:3,  text: level + '.CLIST                            5   1    4   1 PO    VB      255  6160' },
+    { row:12, col:3,  text: level + '.PANELS                           5   1    5   1 PO    FB       80  6160' },
+    { row:13, col:3,  text: level + '.MSGS                             5   1    5   1 PO    FB       80  6160' },
+    { row:14, col:3,  text: level + '.WORK.DATA                       10   1    3   1 PS    FB       80 27920' },
     { row:15, col:0,  fa: FA_PROTECTED_HIGH, color: COL_WHITE },
     { row:15, col:1,  text: '**END**' },
     { row:23, col:0,  fa: FA_PROTECTED, color: COL_BLUE },
