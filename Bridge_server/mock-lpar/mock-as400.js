@@ -1493,7 +1493,7 @@ function screenStub(label, ctx) {
   const fields = [
     { row: 0, col: Math.max(0, 40 - Math.floor(label.length / 2)), text: label, input: false },
     { row: 2, col: 2, text: `User:     ${ctx.user || 'UNKNOWN'}`, input: false },
-    { row: 4, col: 2, text: 'This function is not implemented in the mock — extend', input: false },
+    { row: 4, col: 2, text: 'This function is not implemented in the mock - extend', input: false },
     { row: 5, col: 2, text: 'mock-as400.js (MENUS table) to add real content here.', input: false },
     { row: 22, col: 2, text: 'Press Enter to return', input: false },
     { row: 23, col: 2, text: 'F3=Exit   F12=Cancel', input: false },
@@ -1631,7 +1631,7 @@ function screenAnzdftpwdDetail() {
       ? `*** ${hits.length} profile(s) have a default password — see QPRTANLPWD spooled file ***`
       : 'No profiles have a default password.', input: false, attr: hits.length ? ATTR_RED : ATTR_GREEN });
   if (!hits.length) fields.push({ row: 7, col: 2, text: '(none)', input: false, attr: ATTR_GREEN });
-  fields.push({ row: 20, col: 2, text: 'ACTION(*NONE) was used — no profiles were changed or disabled.', input: false });
+  fields.push({ row: 20, col: 2, text: 'ACTION(*NONE) was used - no profiles were changed or disabled.', input: false });
   fields.push({ row: 22, col: 2, text: 'Press Enter to return', input: false });
   fields.push({ row: 23, col: 2, text: 'F3=Exit   F12=Cancel', input: false });
   fields.push({ row: 22, col: 44, text: '', input: true, length: 1 });
