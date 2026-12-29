@@ -108,7 +108,11 @@ function session(rawSocket, ctx, { secure = false } = {}) {
           st.authed = true; st.anonymous = true; reply(sock, 230, `${st.user} logged on.`); return;
         }
         const p = ctx.usrprfs.find(x => x.name === u);
-        const ok = p && p.status === '*ENABLED' && ctx.credentials[u] !== undefined && ctx.credentials[u] === arg;
+        // QPWDLVL 0 folds the password to uppercase system-wide on a real
+        // IBM i, not just at the 5250 sign-on screen, so FTP's PASS honors
+        // the same case-insensitive match mock-as400.js's own sign-on does.
+        const ok = p && p.status === '*ENABLED' && ctx.credentials[u] !== undefined
+          && ctx.credentials[u].toUpperCase() === arg.toUpperCase();
         if (ok) { st.authed = true; reply(sock, 230, `${u} logged on.`); return; }
         ctx.fails.set(u, (ctx.fails.get(u) || 0) + 1);
         ctx.log(`FTP: failed sign-on for ${u} (${ctx.fails.get(u)})`);

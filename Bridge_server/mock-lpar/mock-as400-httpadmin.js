@@ -126,7 +126,9 @@ function authenticate(header, ctx) {
   const prf = ctx.usrprfs.find((p) => p.name === cred.user);
   if (!prf || prf.status !== '*ENABLED' || prf.pwdNone) return null;
   const expected = ctx.credentials[cred.user];
-  if (expected === undefined || expected !== cred.pass) return null;
+  // Same QPWDLVL 0 case-folding as mock-as400.js's own sign-on and its FTP
+  // mock: the password is compared uppercase, not literally as typed.
+  if (expected === undefined || expected.toUpperCase() !== cred.pass.toUpperCase()) return null;
   return cred.user;
 }
 
