@@ -567,12 +567,16 @@ function screenLogon() {
     { row:3,  col:40, text: ESM.logonHeader },
     { row:5,  col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:5,  col:2,  text: 'Userid  ===>' },
-    { row:5,  col:14, fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
-    { row:5,  col:14, text: '        ' },
+    // Label is 12 chars starting col3 (attached to the row's FA at col2),
+    // so it ends at col14 -- the input field's own FA must start past that,
+    // or its SBA overwrites the label's trailing '>' (same bug class as the
+    // ISPF menu / claims entry screen overlaps fixed elsewhere this pass).
+    { row:5,  col:15, fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
+    { row:5,  col:15, text: '        ' },
     { row:6,  col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:6,  col:2,  text: 'Password===>' },
-    { row:6,  col:14, fa: FA_UNPROTECTED_HIDDEN, color: COL_GREEN },
-    { row:6,  col:14, text: '        ' },
+    { row:6,  col:15, fa: FA_UNPROTECTED_HIDDEN, color: COL_GREEN },
+    { row:6,  col:15, text: '        ' },
     { row:7,  col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:7,  col:2,  text: 'Procedure==> TSOPROC' },
     { row:7,  col:40, fa: FA_PROTECTED, color: COL_BLUE },
@@ -592,8 +596,8 @@ function screenLogon() {
 // buffer that still holds a prior session's modified fields.
 function screenBufferBleed(cached) {
   const fields = [];
-  if (cached.user) fields.push({ row:5, col:14, fa: FA_UNPROTECTED | 0x01,        color: COL_GREEN, text: cached.user.padEnd(8, ' ').slice(0, 8) });
-  if (cached.pass) fields.push({ row:6, col:14, fa: FA_UNPROTECTED_HIDDEN | 0x01, color: COL_GREEN, text: cached.pass.padEnd(8, ' ').slice(0, 8) });
+  if (cached.user) fields.push({ row:5, col:15, fa: FA_UNPROTECTED | 0x01,        color: COL_GREEN, text: cached.user.padEnd(8, ' ').slice(0, 8) });
+  if (cached.pass) fields.push({ row:6, col:15, fa: FA_UNPROTECTED_HIDDEN | 0x01, color: COL_GREEN, text: cached.pass.padEnd(8, ' ').slice(0, 8) });
   return buildScreen(false, fields); // false = Write, not Erase/Write — buffer is not cleared
 }
 
@@ -604,8 +608,10 @@ function screenISPF(userid = 'DEMO') {
     { row:0,  col:25, text: 'ISPF Primary Option Menu' },
     { row:2,  col:2,  fa: FA_PROTECTED_HIGH, color: COL_WHITE },
     { row:2,  col:2,  text: 'Option ===>' },
-    { row:2,  col:13, fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
-    { row:2,  col:13, text: '    ' },
+    // Label is 11 chars starting col3, ending col13 -- field FA must start
+    // past that or it eats the label's trailing '>'.
+    { row:2,  col:14, fa: FA_UNPROTECTED, color: COL_GREEN, ic: true },
+    { row:2,  col:14, text: '    ' },
     // Each option: yellow number, turquoise description — two SFE fields per row
     { row:4,  col:2,  fa: FA_PROTECTED, color: COL_TURQ },
     { row:4,  col:5,  saColor: COL_YELLOW, text: '0' },
@@ -718,8 +724,10 @@ function screenEdit() {
     { row:0,  col:1,  text: 'Edit - DEMO.JCL.CNTL(MYJOB) - 01.00          Columns 00001 00072' },
     { row:1,  col:1,  fa: FA_PROTECTED, color: COL_WHITE },
     { row:1,  col:1,  text: 'Command ===>' },
-    { row:1,  col:13, fa: FA_UNPROTECTED, color: COL_GREEN },
-    { row:1,  col:13, text: '                                    ' },
+    // Label is 12 chars starting col2, ending col13 -- field FA must start
+    // past that or it eats the label's trailing '>'.
+    { row:1,  col:14, fa: FA_UNPROTECTED, color: COL_GREEN },
+    { row:1,  col:14, text: '                                   ' },
     { row:1,  col:50, fa: FA_PROTECTED, color: COL_WHITE },
     { row:1,  col:50, text: 'Scroll ===> CSR' },
     // Line numbers in green, JCL text in turquoise via SA
@@ -761,8 +769,11 @@ function screenSDSF() {
     { row:0,  col:1,  text: 'SDSF OUTPUT DISPLAY MYJOB   JOB07432  DSID   2 LINE 0    COLUMNS 02-81' },
     { row:1,  col:1,  fa: FA_PROTECTED, color: COL_WHITE },
     { row:1,  col:1,  text: 'COMMAND INPUT ===>' },
-    { row:1,  col:18, fa: FA_UNPROTECTED, color: COL_GREEN },
-    { row:1,  col:18, text: '                              ' },
+    // Label is 18 chars starting col2, ending col19 -- field FA must start
+    // past that (matches the col20 already used by screenSdsfList/Detail
+    // below for the identical label).
+    { row:1,  col:20, fa: FA_UNPROTECTED, color: COL_GREEN },
+    { row:1,  col:20, text: '                              ' },
     { row:1,  col:49, fa: FA_PROTECTED, color: COL_WHITE },
     { row:1,  col:49, text: 'SCROLL ===> PAGE' },
     { row:3,  col:0,  fa: FA_PROTECTED, color: COL_TURQ },
@@ -991,12 +1002,13 @@ function screenLogonError(userid, attempts, maxAttempts = 3) {
     { row:3,  col:2,  text: ESM.remaining(remaining) },
     { row:5,  col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:5,  col:2,  text: 'Userid  ===>' },
-    { row:5,  col:14, fa: FA_UNPROTECTED, color: COL_GREEN },
-    { row:5,  col:15, text: userid.padEnd(8) },
+    // Same label-overlap fix as screenLogon()/screenBufferBleed() above.
+    { row:5,  col:15, fa: FA_UNPROTECTED, color: COL_GREEN },
+    { row:5,  col:16, text: userid.padEnd(8) },
     { row:6,  col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:6,  col:2,  text: 'Password===>' },
-    { row:6,  col:14, fa: FA_UNPROTECTED_NUM, color: COL_GREEN, ic: true },
-    { row:6,  col:14, text: '        ' },
+    { row:6,  col:15, fa: FA_UNPROTECTED_NUM, color: COL_GREEN, ic: true },
+    { row:6,  col:15, text: '        ' },
     { row:13, col:2,  fa: FA_PROTECTED, color: COL_BLUE },
     { row:13, col:2,  text: 'PF1/PF13 ==> Help   PF3/PF15 ==> Logoff   PA1 ==> Attention' },
     { row:23, col:0,  fa: FA_PROTECTED, color: COL_RED },
