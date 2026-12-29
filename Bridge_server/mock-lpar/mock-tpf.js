@@ -1142,7 +1142,7 @@ function screenConsole(operId, role, outputLog) {
     { row:0,  col:1,  fa: FA_PROTECTED_HIGH, color: COL_GREEN },
     { row:0,  col:2,  text: hdr.slice(0,76) },
     { row:1,  col:0,  fa: FA_PROTECTED, color: COL_TURQ },
-    { row:1,  col:1,  text: `${'─'.repeat(78)}` },
+    { row:1,  col:1,  text: '-'.repeat(78) },
   ];
 
   // Output log: rows 2–19, 18 lines max
@@ -1160,11 +1160,16 @@ function screenConsole(operId, role, outputLog) {
 
   // Separator + command input
   fields.push({ row:20, col:0, fa: FA_PROTECTED, color: COL_BLUE });
-  fields.push({ row:20, col:1, text: `${'─'.repeat(78)}` });
+  fields.push({ row:20, col:1, text: '-'.repeat(78) });
   fields.push({ row:21, col:0,  fa: FA_PROTECTED, color: COL_YELLOW });
-  fields.push({ row:21, col:1,  text: `${operId.toUpperCase()} ==>` });
-  fields.push({ row:21, col:10, fa: FA_UNPROTECTED });
-  fields.push({ row:21, col:11, text: ' '.repeat(66), ic: true });
+  const prompt = `${operId.toUpperCase()} ==>`;
+  fields.push({ row:21, col:1,  text: prompt });
+  // The input field's own attribute byte must land past the end of `prompt`
+  // (length varies with operId) — a hardcoded col:10 used to sit inside it,
+  // silently eating the trailing "=>" (rendered as "TPFOP01 =").
+  const inputFaCol = 1 + prompt.length;
+  fields.push({ row:21, col: inputFaCol, fa: FA_UNPROTECTED });
+  fields.push({ row:21, col: inputFaCol + 1, text: ' '.repeat(77 - inputFaCol), ic: true });
   fields.push({ row:21, col:78, fa: FA_PROTECTED });
   fields.push({ row:22, col:0,  fa: FA_PROTECTED, color: COL_BLUE });
   fields.push({ row:22, col:1,  text: `PF3=LOGOFF  HELP=?` });
@@ -1180,8 +1185,14 @@ function extractInputText(data) {
   while (i < data.length) {
     const b = data[i];
     if (b === ORDER_SBA && i + 2 < data.length) {
-      // Bridge uses raw 12-bit binary addressing (not 6-bit encoded)
-      fieldAddr = (data[i+1] << 8) | data[i+2];
+      // Real 3270 clients (and this bridge) send each SBA address byte as
+      // one of the standard 6-bit codes (0x40-0x7F or 0xC1-0xF9 depending on
+      // the value), never a raw binary byte — mock-zvm.js's own SBA decode
+      // masks to the low 6 bits for the same reason. Treating the two bytes
+      // as a flat 16-bit number only sorted fields correctly here because
+      // this screen's two fields (OPER ID, PASSWORD) happen to land in the
+      // same 6-bit block.
+      fieldAddr = ((data[i+1] & 0x3F) << 6) | (data[i+2] & 0x3F);
       if (!(fieldAddr in fields)) fields[fieldAddr] = [];
       i += 3; continue;
     }
