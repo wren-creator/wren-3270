@@ -87,6 +87,12 @@ export const state = {
   splitMode:         false,
   splitSid:          null,
 
+  // Engagement / capture audit — engagement.js gates every session/tab
+  // open with its own popup and stores the resolved id on that session's
+  // own state.sessions entry (session.engagementId); this is only the
+  // fallback used if a session object somehow has none.
+  engagementId:      'default',
+
   // SSH
   activeSshSession:  null,
 

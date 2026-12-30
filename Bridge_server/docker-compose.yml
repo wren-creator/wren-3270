@@ -27,6 +27,9 @@ services:
       - type: bind
         source: ./default-accounts.txt
         target: /app/default-accounts.txt
+      - type: bind
+        source: ./captures
+        target: /app/captures
       - type: volume
         source: macros_data
         target: /app/macros/local

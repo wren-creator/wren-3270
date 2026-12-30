@@ -31,3 +31,9 @@ NDA.md
 # RoE scope guard — engagement-specific (customer hosts, guest IDs) and its audit trail, never commit
 scope.json
 scope-audit.log
+
+# Engagement captures — screenshot evidence and the engagement/capture audit
+# trail, both real customer-engagement data, never commit. The mount point +
+# README stay tracked.
+captures/*
+!captures/README.md

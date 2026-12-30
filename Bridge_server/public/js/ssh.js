@@ -1,6 +1,7 @@
 import { state } from './state.js';
 import { esc } from './utils.js';
 import { setConnStatus, clearOiaFields } from './tabs.js';
+import { showEngagementPopup } from './engagement.js';
 
 let _sshHosts = [];
 
@@ -73,14 +74,14 @@ export async function sshConnect() {
   if (passEl) passEl.value = '';
 
   const sid = Date.now();
-  _sshOpenSession(sid, name, host, port, username, password);
+  showEngagementPopup(engagementId => _sshOpenSession(sid, name, host, port, username, password, engagementId));
 }
 
 // Reopens an SSH session from a handed-off payload (see detachTab() in
 // tabs.js) instead of the connect modal's form fields.
 export function sshConnectWith({ host, port, username, password, name }) {
   const sid = Date.now();
-  _sshOpenSession(sid, name || host, host, port, username, password);
+  showEngagementPopup(engagementId => _sshOpenSession(sid, name || host, host, port, username, password, engagementId));
 }
 
 // Opens (or reopens, for reconnect) the WebSocket for an SSH session onto
@@ -183,7 +184,7 @@ function _scheduleSshReconnect(sid) {
   }, SSH_RECONNECT_DELAYS_MS[attempt]);
 }
 
-function _sshOpenSession(sid, name, host, port, username, password) {
+function _sshOpenSession(sid, name, host, port, username, password, engagementId) {
   const container = document.createElement('div');
   container.className = 'ssh-xterm-container';
   container.style.cssText = 'width:100%;height:100%;display:none;';
@@ -209,6 +210,7 @@ function _sshOpenSession(sid, name, host, port, username, password) {
   const session = {
     ws: null, term, fitAddon, container, host, name, port, username, password,
     type: 'ssh', sid, state: 'connecting', reconnectAttempt: 0,
+    engagementId: engagementId || state.engagementId,
   };
   state.sessions.set(sid, session);
   session.ws = _sshConnectWs(sid);

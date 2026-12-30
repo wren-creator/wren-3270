@@ -118,6 +118,8 @@ body {
 .menu-dd-item.disabled:hover { background:none;color:var(--text-muted); }
 .menu-dd-shortcut { font-size:10px;color:var(--text-muted);font-family:'IBM Plex Mono', ui-monospace, Consolas, 'Liberation Mono', 'Courier New', monospace; }
 .menu-dd-sep { height:1px;background:var(--border);margin:3px 0; }
+.menu-cam-btn { padding:0 14px;color:var(--accent-cyan); }
+.menu-cam-btn svg { width:15px;height:15px; }
 
 /* ── STATUS AREA ───────────────────────────────────────────────── */
 .status-area { display:flex;align-items:center;gap:12px;margin-left:auto;font-size:11px;font-family:'IBM Plex Mono', ui-monospace, Consolas, 'Liberation Mono', 'Courier New', monospace; }

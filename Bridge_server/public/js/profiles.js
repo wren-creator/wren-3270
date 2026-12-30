@@ -1,6 +1,7 @@
 import { state, BRIDGE_URL } from './state.js';
 import { renderLiveScreen, screenToText, updateOIA, showBridgeError } from './rendering.js';
 import { setConnStatus, updateSessionDot, addSessionTab, activateSession, _showDisconnectScreen } from './tabs.js';
+import { showEngagementPopup } from './engagement.js';
 
 // ── Connect modal ─────────────────────────────────────────────────────
 
@@ -258,7 +259,16 @@ function _scheduleTn3270Reconnect(sid) {
   }, RECONNECT_DELAYS_MS[attempt]);
 }
 
+// Shown before every session/tab opens — see engagement.js. Each open gets
+// its own popup, its own explicit "Start session"/"Skip", and its own
+// audit record, and the resolved engagement ID is stored on THAT session's
+// own state.sessions entry (session.engagementId), not a shared global, so
+// capture.js can route each tab's screenshots to that tab's own folder.
 export function openSession(profile) {
+  showEngagementPopup(engagementId => _openSessionNow(profile, engagementId));
+}
+
+function _openSessionNow(profile, engagementId) {
   hideConnectModal();
   if (state.splitMode && state.sessions.size >= 2) {
     showBridgeError('Split-screen mode: max 2 sessions allowed.\nClose a session or turn off split mode first.');
@@ -270,7 +280,7 @@ export function openSession(profile) {
   const ws = _connectTn3270Ws(sid, profile, name);
   if (!ws) return;
   const tabEl = addSessionTab(name, profile.type || 'TSO', sid);
-  state.sessions.set(sid, { ws, profile, tabEl, name, tn3270Connected: false, reconnectAttempt: 0 });
+  state.sessions.set(sid, { ws, profile, tabEl, name, tn3270Connected: false, reconnectAttempt: 0, engagementId: engagementId || state.engagementId });
   if (state.splitMode && state.sessions.size === 2) {
     state.splitSid = sid;
     const paneR = document.getElementById('splitPaneRight');

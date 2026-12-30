@@ -25,6 +25,8 @@ import * as ibmiRecon from '../routes/ibmi-recon.js';
 import * as scopeRt    from '../routes/scope.js';
 import * as smapiAudit from '../routes/smapi-audit.js';
 import * as mqTraffic  from '../routes/mq-traffic.js';
+import * as engagement  from '../routes/engagement.js';
+import * as captures    from '../routes/captures.js';
 
 const PUBLIC_DIR = path.join(getAppRoot(), 'public');
 
@@ -39,7 +41,7 @@ const MIME = {
   '.woff2':'font/woff2',
 };
 
-const ROUTES = [traffic, logs, profiles, sshHosts, ftpHosts, telnetHosts, macros, macroRun, recording, security, negotiate, wire, esm, probeWl, sessionsRt, poolLimits, sshAudit, httpAdminAudit, ftpAudit, ibmiRecon, scopeRt, smapiAudit, mqTraffic];
+const ROUTES = [traffic, logs, profiles, sshHosts, ftpHosts, telnetHosts, macros, macroRun, recording, security, negotiate, wire, esm, probeWl, sessionsRt, poolLimits, sshAudit, httpAdminAudit, ftpAudit, ibmiRecon, scopeRt, smapiAudit, mqTraffic, engagement, captures];
 
 export function createRequestHandler({ config, logger, sessions }) {
   const ctx = { config, logger, sessions };

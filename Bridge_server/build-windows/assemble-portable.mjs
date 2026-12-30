@@ -76,6 +76,14 @@ if (fs.existsSync(shippedMacros)) {
   fs.copyFileSync(shippedMacros, path.join(outDir, 'macros', 'shipped.json'));
 }
 
+// captures/README.md only — never the real engagement captures/audit log
+// sitting in this machine's captures/ directory.
+fs.mkdirSync(path.join(outDir, 'captures'), { recursive: true });
+const capturesReadme = path.join(root, 'captures', 'README.md');
+if (fs.existsSync(capturesReadme)) {
+  fs.copyFileSync(capturesReadme, path.join(outDir, 'captures', 'README.md'));
+}
+
 // ── admin-relaunch .bat ──────────────────────────────────────────────
 // Not needed for normal use (unlike iplxec-toolkit's Windows build, this
 // one bundles no raw-socket tooling that needs elevation) — kept only as

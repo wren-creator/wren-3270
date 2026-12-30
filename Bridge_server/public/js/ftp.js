@@ -6,6 +6,7 @@
 import { state } from './state.js';
 import { esc, saveAs } from './utils.js';
 import { setConnStatus, clearOiaFields } from './tabs.js';
+import { showEngagementPopup } from './engagement.js';
 
 let _ftpHosts = [];
 
@@ -81,14 +82,14 @@ export async function ftpConnect() {
   if (passEl) passEl.value = '';
 
   const sid = Date.now();
-  _ftpOpenSession(sid, name, host, port, username, password, secure);
+  showEngagementPopup(engagementId => _ftpOpenSession(sid, name, host, port, username, password, secure, engagementId));
 }
 
 // Reopens an FTP session from a handed-off payload (see detachTab() in
 // tabs.js) instead of the connect modal's form fields.
 export function ftpConnectWith({ host, port, username, password, secure, name }) {
   const sid = Date.now();
-  _ftpOpenSession(sid, name || host, host, port, username, password, secure);
+  showEngagementPopup(engagementId => _ftpOpenSession(sid, name || host, host, port, username, password, secure, engagementId));
 }
 
 function _ftpConnectWs(sid) {
@@ -326,10 +327,11 @@ function _buildFtpContainer(session) {
   return container;
 }
 
-function _ftpOpenSession(sid, name, host, port, username, password, secure) {
+function _ftpOpenSession(sid, name, host, port, username, password, secure, engagementId) {
   const session = {
     ws: null, container: null, host, name, port, username, password, secure,
     type: 'ftp', sid, state: 'connecting', cwd: null, lastListPath: null, secureData: false,
+    engagementId: engagementId || state.engagementId,
   };
   const container = _buildFtpContainer(session);
   container.style.cssText = 'width:100%;height:100%;display:none;';

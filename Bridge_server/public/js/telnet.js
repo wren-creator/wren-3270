@@ -6,6 +6,7 @@
 import { state } from './state.js';
 import { esc } from './utils.js';
 import { setConnStatus, clearOiaFields } from './tabs.js';
+import { showEngagementPopup } from './engagement.js';
 
 let _telnetHosts = [];
 
@@ -74,14 +75,14 @@ export async function telnetConnect() {
   closeTelnetConnect();
 
   const sid = Date.now();
-  _telnetOpenSession(sid, name, host, port);
+  showEngagementPopup(engagementId => _telnetOpenSession(sid, name, host, port, engagementId));
 }
 
 // Reopens a Telnet session from a handed-off payload (see detachTab() in
 // tabs.js) instead of the connect modal's form fields.
 export function telnetConnectWith({ host, port, name }) {
   const sid = Date.now();
-  _telnetOpenSession(sid, name || host, host, port);
+  showEngagementPopup(engagementId => _telnetOpenSession(sid, name || host, host, port, engagementId));
 }
 
 // Opens (or reopens, for reconnect) the WebSocket for a Telnet session onto
@@ -178,7 +179,7 @@ function _scheduleTelnetReconnect(sid) {
   }, TELNET_RECONNECT_DELAYS_MS[attempt]);
 }
 
-function _telnetOpenSession(sid, name, host, port) {
+function _telnetOpenSession(sid, name, host, port, engagementId) {
   const container = document.createElement('div');
   container.className = 'telnet-xterm-container';
   container.style.cssText = 'width:100%;height:100%;display:none;';
@@ -204,6 +205,7 @@ function _telnetOpenSession(sid, name, host, port) {
   const session = {
     ws: null, term, fitAddon, container, host, name, port,
     type: 'telnet', sid, state: 'connecting', reconnectAttempt: 0,
+    engagementId: engagementId || state.engagementId,
   };
   state.sessions.set(sid, session);
   session.ws = _telnetConnectWs(sid);
