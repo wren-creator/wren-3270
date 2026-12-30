@@ -65,6 +65,7 @@ export function createRequestHandler({ config, logger, sessions }) {
     else if (urlPath === '/traffic' || urlPath === '/traffic.html')  filePath = path.join(PUBLIC_DIR, 'traffic.html');
     else if (urlPath === '/wire' || urlPath === '/wire.html')        filePath = path.join(PUBLIC_DIR, 'wire.html');
     else if (urlPath === '/copilot' || urlPath === '/copilot.html')  filePath = path.join(PUBLIC_DIR, 'copilot-panel-standalone.html');
+    else if (urlPath === '/docs' || urlPath === '/docs-search.html') filePath = path.join(PUBLIC_DIR, 'docs-search.html');
     else {
       filePath = path.join(PUBLIC_DIR, urlPath);
       if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {

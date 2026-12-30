@@ -32,6 +32,13 @@ if (!fs.existsSync(exeSrc)) {
 }
 fs.copyFileSync(exeSrc, path.join(outDir, 'Wren3270.exe'));
 
+// ── docs/tools search index ─────────────────────────────────────────
+// Regenerated here, not just trusted from whatever's committed, so the
+// "Docs & Tools" window (public/docs-search.html) is never stale in a
+// packaged build — same reasoning as the public/ copy below: this is the
+// one point every portable build passes through.
+execSync('node scripts/build-docs-index.mjs', { cwd: root, stdio: 'inherit' });
+
 // ── public/ (static client, fully tracked, nothing personal in it) ──
 // *.test.js excluded: dev-only unit tests, not client assets, and copying
 // them left them sitting on disk under dist/ where `npm test`'s plain

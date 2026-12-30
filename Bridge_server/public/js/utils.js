@@ -127,5 +127,16 @@ export function openWireInspector() {
   window.open('/wire', 'wireInspector', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=no`);
 }
 
+// Opened with window.open (not a plain link) so it keeps a live
+// window.opener back to this tab — docs-search.html uses that to call
+// this window's own openWalkthrough(id) directly when running a tool
+// from a search result, instead of just describing where to find it.
+export function openDocsSearch() {
+  const w = 900, h = 640;
+  const left = Math.max(0, screen.width  - w - 20);
+  const top  = Math.max(0, screen.height - h - 80);
+  window.open('/docs', 'docsSearch', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=no`);
+}
+
 // Assign to window so onclick attributes and dynamic HTML can use them
-Object.assign(window, { esc, escAttr, saveAs, exportFindingsJson, openTrafficViewer, openLogsViewer, openWireInspector });
+Object.assign(window, { esc, escAttr, saveAs, exportFindingsJson, openTrafficViewer, openLogsViewer, openWireInspector, openDocsSearch });
