@@ -1,16 +1,15 @@
 /**
- * mock-lpar/rpg/rpgle.js
+ * src/rpgle.js
  * ─────────────────────────────────────────────────────────────────
- * Fixed-form RPG IV tokenizer, scoped to the F/D/C-spec subset the
- * mock-as400 interpreter supports (see interpreter.js's header for
- * the exact opcode list). This module only tokenizes columns into
- * spec records in source order -- control-flow resolution (matching
+ * Fixed-form RPG IV tokenizer, scoped to the F/D/C-spec subset this
+ * library's interpreter supports (see interpreter.js's header for the
+ * exact opcode list). This module only tokenizes columns into spec
+ * records in source order -- control-flow resolution (matching
  * IF/ELSE/ENDIF, DOW/ENDDO, SELECT/WHEN/OTHER/ENDSL, BEGSR/ENDSR)
  * happens in interpreter.js's compile step.
  *
  * Column positions are IBM's documented fixed-form layout (verified
- * against the ILE RPG Language Reference, SC09-2508, during this
- * session, not reconstructed from memory):
+ * against the ILE RPG Language Reference, SC09-2508):
  *   F-spec: 7-16 name, 17 type, 18 designation, 19 EOF, 20 addition,
  *           21 sequence, 22 format, 23-27 record length, 36-42 device,
  *           44-80 keywords.
@@ -28,12 +27,11 @@
 
 'use strict';
 
-function col(line, a, b) {
-  return (line.slice(a - 1, b) || '').trim();
-}
+const { col, digits, isObjectName } = require('./util');
 
 function parseRpgle(source) {
-  const file = { name: null, device: null, format: null };
+  let file = { name: null, device: null, format: null }; // the WORKSTN file: the first one declared
+  const files = []; // every F-spec, in source order
   const dspecs = [];
   const statements = [];
 
@@ -43,12 +41,28 @@ function parseRpgle(source) {
     const specType = line[5]; // column 6
     if (specType === '*') continue; // comment line
 
+    // Output specifications describe printed output. This port can't print,
+    // and ignoring them would run the program and quietly print nothing.
+    if (specType === 'O') {
+      throw new Error('output specifications (O-specs) are not supported');
+    }
+
     if (specType === 'F') {
-      file.name = col(line, 7, 16);
-      file.type = col(line, 17, 17);
-      file.designation = col(line, 18, 18);
-      file.format = col(line, 22, 22);
-      file.device = col(line, 36, 42);
+      const fileName = col(line, 7, 16);
+      if (!isObjectName(fileName)) {
+        throw new Error(`'${fileName}' is not a valid file name (letters, digits and _ $ # @ only)`);
+      }
+      const fs = {
+        name: fileName,
+        type: col(line, 17, 17),
+        designation: col(line, 18, 18),
+        format: col(line, 22, 22),
+        device: col(line, 36, 42),
+        addition: col(line, 20, 20) || null, // 'A' = records may be added
+        keyed: col(line, 34, 34).toUpperCase() === 'K', // the PF's DDS key is what actually orders access
+      };
+      files.push(fs);
+      if (fs.device.toUpperCase() === 'WORKSTN' && !file.name) file = fs;
       continue;
     }
 
@@ -59,18 +73,23 @@ function parseRpgle(source) {
       const length = col(line, 33, 39);
       const dec = col(line, 41, 42);
       const keywords = line.length >= 44 ? line.slice(43).trim() : '';
+      // An array would silently become one value, so refuse it. (Text
+      // literals are skipped: INZ('see DIM(3)') is not an array.)
+      if (/\bDIM\s*\(/i.test(keywords.replace(/'[^']*'/g, "''"))) {
+        throw new Error(`${name}: arrays (DIM) are not supported`);
+      }
       let init = null;
       const m = /INZ\(([^)]*)\)/i.exec(keywords);
       if (m) init = m[1].trim();
       dspecs.push({
         name,
         deftype,
-        length: length ? parseInt(length, 10) : 0,
+        length: digits(length, 'length', name),
         // Blank decimal positions (real RPG default rule) means a
         // character field; a real "0" entry means numeric with zero
         // decimals -- so this must stay null, not collapse to 0, or
         // the interpreter can't tell the two cases apart.
-        dec: dec === '' ? null : parseInt(dec, 10),
+        dec: dec === '' ? null : digits(dec, 'decimal positions', name),
         init,
       });
       continue;
@@ -91,13 +110,17 @@ function parseRpgle(source) {
       statements.push({
         op: opcode, indic: indic || null, factor1: factor1 || null,
         expr: expr || null, factor2: factor2 || null, result: result || null,
+        // Resulting indicators, columns 71-76 (two digits each). What they mean
+        // depends on the opcode: CHAIN uses hi as not-found, READ uses eq as
+        // end-of-file. See interpreter.js's file ops.
+        indHi: col(line, 71, 72) || null, indLo: col(line, 73, 74) || null, indEq: col(line, 75, 76) || null,
       });
       continue;
     }
     // H-spec and other spec types: not needed for v1, ignored.
   }
 
-  return { file, dspecs, statements };
+  return { file, files, dspecs, statements };
 }
 
 module.exports = { parseRpgle };

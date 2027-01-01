@@ -1,15 +1,13 @@
 /**
- * mock-lpar/rpg/dds.js
+ * src/dds.js
  * ─────────────────────────────────────────────────────────────────
- * Minimal DDS parser for WORKSTN display files, scoped to what the
- * mock-as400 RPG interpreter needs: record formats, constants, and
- * named input/output fields, plus record-level CFnn/CAnn (command
- * key -> response indicator) keywords and field-level indicator
- * conditioning.
+ * Minimal DDS parser for WORKSTN display files: record formats,
+ * constants, and named input/output fields, plus record-level
+ * CFnn/CAnn (command key -> response indicator) keywords and
+ * field-level indicator conditioning.
  *
  * Column positions are IBM's documented DDS-for-display-files layout
- * (verified against the DDS Reference: Display Files manual during
- * this session, not reconstructed from memory):
+ * (verified against the DDS Reference: Display Files manual):
  *   6      Form type ('A')
  *   7      Comment marker ('*') -- rest of line is comment text
  *   7-16   Indicator conditioning (this parser reads one N?nn pair)
@@ -23,9 +21,9 @@
  *   42-44  Position (screen column, 1-based)
  *   45-80  Keywords, or the quoted literal for a constant
  *
- * Not supported (not needed by the v1 game content, and not worth
- * the added complexity): OR'd/multi-line ANDed indicator conditions,
- * subfiles, window/keyword continuation lines.
+ * Not supported (see docs/DDS_REFERENCE.md for the full list and why):
+ * OR'd/multi-line ANDed indicator conditions, subfiles, window/keyword
+ * continuation lines.
  */
 
 'use strict';
@@ -82,7 +80,7 @@ function parseDds(source) {
     const posNo = col(line, 42, 44);
     if (!lineNo || !posNo) continue; // not a locatable field/constant line
 
-    const row = parseInt(lineNo, 10) - 1; // convert to 0-indexed, matching buildScreen()
+    const row = parseInt(lineNo, 10) - 1; // convert to 0-indexed, matching screen renderers
     const dcol = parseInt(posNo, 10) - 1;
     const indicators = parseIndicators(line);
 
